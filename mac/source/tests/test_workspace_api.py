@@ -30,6 +30,9 @@ class FixtureCase(unittest.TestCase):
             codec = patch.object(workspace_api, '_seal', side_effect=lambda data, decrypt=False, **_: data[::-1])
             codec.start()
             self.addCleanup(codec.stop)
+            relogin = patch.object(workspace_api, '_relogin', return_value=False)  # never touch Aside in tests
+            relogin.start()
+            self.addCleanup(relogin.stop)
 
     def module(self):
         self.assertIsNotNone(importlib.util.find_spec('plaud_obsidian.workspace_api'), 'workspace credential store is missing')
@@ -436,6 +439,24 @@ class APITests(FixtureCase):
             key_path.unlink()  # key lost: fail closed, never plaintext
             with self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_AUTH_INVALID$'):
                 api._seal(sealed, decrypt=True, key_path=key_path)
+
+    def test_missing_credentials_trigger_one_automatic_relogin_then_retry(self):
+        api = self.module()  # no credentials saved yet
+        def relogin(settings):
+            api.save_auth(settings, ORIGIN, 'ws_artificial', self.response())
+            return True
+        with patch.object(api, '_relogin', side_effect=relogin) as again:
+            calls, transport = self.transport(api, [self.detail()])
+            with transport:
+                self.assertEqual(api.WorkspaceAPI(self.settings).image_url(RID, CARD), URL)
+        again.assert_called_once()
+
+    def test_failed_relogin_keeps_original_error_and_is_not_repeated(self):
+        api = self.module()
+        with patch.object(api, '_relogin', return_value=False) as again, \
+                self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_LOGIN_REQUIRED$'):
+            api.WorkspaceAPI(self.settings).image_url(RID, CARD)
+        again.assert_called_once()
 
     def test_expiry_refresh_does_not_refresh_again_after_401(self):
         from urllib.error import HTTPError

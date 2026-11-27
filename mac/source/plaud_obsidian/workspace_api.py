@@ -87,11 +87,42 @@ def _refresh(path, auth):
     return rotated
 
 
+def _relogin(settings):
+    """Re-issue credentials through the already signed-in Aside web session; True on success.
+    shortcut: needs web.plaud.ai signed in inside Aside; if that session expired this returns False and the
+    caller reports LOGIN_REQUIRED (a human sign-in is then unavoidable)."""
+    try:
+        from .web_media import _aside_command
+        from .workspace_login import bootstrap_web_auth
+        aside = _aside_command(settings)
+        for attempt in range(15):  # Aside app may be running with its browser profile disconnected
+            shown = subprocess.run([*aside[:1], 'host', 'profiles'], capture_output=True, text=True, timeout=15).stdout
+            if '\tconnected' in shown:
+                break
+            if attempt == 0:
+                subprocess.run(['/usr/bin/open', '-a', 'Aside'], capture_output=True, timeout=15)
+            time.sleep(2)
+        else:
+            return False
+        return bootstrap_web_auth(settings).get('authenticated') is True
+    except Exception:
+        return False
+
+
 class WorkspaceAPI:
     def __init__(self, settings):
         self.settings = settings
 
     def _get(self, endpoint):
+        """_get_once, plus one automatic re-login when credentials are missing/undecryptable/expired."""
+        try:
+            return self._get_once(endpoint)
+        except ImageWebError as error:
+            if error.args not in (('IMAGE_WEB_LOGIN_REQUIRED',), ('IMAGE_WEB_AUTH_INVALID',)) or not _relogin(self.settings):
+                raise
+        return self._get_once(endpoint)  # lock is released, so the re-login could write credentials
+
+    def _get_once(self, endpoint):
         """One authenticated GET: proactive refresh, one refresh-and-retry on 401, fail closed."""
         path = _auth_path(self.settings)
         with _auth_lock(path):
