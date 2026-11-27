@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+from . import folders
 from .mcp_transport import MCPTransport, RECORD_ID_PATTERN
 
 
@@ -126,6 +127,8 @@ def highlights_text(content):
 
 class NativePlaud:
     def __init__(self, settings):
+        self.settings = settings
+        self.folder_filter = None
         self.transport = MCPTransport(settings)
 
     def __enter__(self):
@@ -140,6 +143,21 @@ class NativePlaud:
         return {'authenticated': isinstance(result, dict) and result.get('authenticated') is True}
 
     def list_records(self):
+        return self._in_selected_folders(self._all_records())
+
+    def _in_selected_folders(self, records):
+        selected = folders.normalize(self.settings.get('folders'))
+        if not selected:
+            return records
+        from .workspace_api import WorkspaceAPI
+        ids = folders.recording_ids(WorkspaceAPI(self.settings), selected)
+        kept = [record for record in records if folders.core_id(record['id']) in ids]
+        known = {folders.core_id(record['id']) for record in records}
+        self.folder_filter = {'folders': selected, 'recordings_in_folders': len(ids),
+                              'selected': len(kept), 'not_in_mcp_inventory': len(ids - known)}
+        return kept
+
+    def _all_records(self):
         records, seen = [], set()
         total = None
         for page in range(1, MAX_PAGES + 1):

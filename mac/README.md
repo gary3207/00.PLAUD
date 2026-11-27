@@ -68,6 +68,26 @@ hermes plaud images        # 기존 Summary의 표지만 보완 (재번역 없�
 - Keychain이 잠겨 있거나(예: SSH 원격 세션) 접근이 거부되면 **평문으로 저장하지 않고** `IMAGE_WEB_AUTH_INVALID`로 중단합니다. Mac의 일반(GUI) 로그인 세션에서 실행하세요. 처음에는 Keychain 접근 허용 창이 뜰 수 있습니다.
 - 키 삭제(초기화): `security delete-generic-password -s hermes-plaud -a web-auth-key` 후 `image-login`을 다시 실행합니다.
 
+## 가져올 폴더 선택 (My files)
+
+PLAUD **My files의 폴더 중 가져올 폴더만** 고를 수 있습니다. 여러 개를 고를 수 있고 하위 폴더를 포함합니다. 설정하지 않으면 지금까지처럼 전부 가져옵니다.
+
+```text
+hermes plaud folders                            # 폴더 목록과 현재 선택 확인
+hermes plaud folders --set Personal             # Personal 폴더(하위 포함)만
+hermes plaud folders --set Personal Oracle      # 여러 폴더
+hermes plaud folders --set "Personal/하위 폴더"   # 하위 폴더는 부모/자식 경로로
+hermes plaud folders --clear                    # 다시 전체 가져오기
+```
+
+- 선택은 **이 Hermes Profile(컴퓨터)별**로 저장됩니다. 예: Mac은 `Personal`, 회사 PC는 `Oracle`. 설정 키는 `plugins.entries.hermes-plaud.settings.folders`이고 `/plaud folders …` 채팅 명령도 같습니다.
+- 폴더 이름은 대소문자를 구분하지 않으며 공백이 있으면 따옴표로 묶습니다. 없는 이름이면 저장하지 않고 사용 가능한 폴더 목록을 알려 줍니다.
+- 공식 MCP 목록에는 폴더 정보가 없어 PLAUD 웹 API로 폴더를 읽습니다. 따라서 `hermes plaud image-login`이 먼저 필요합니다. 녹음은 MCP 녹음 ID와 일치시켜 고릅니다.
+- 폴더를 선택한 상태에서 인증 만료·폴더 없음·웹 API 응답 이상이 생기면 **전체를 가져오지 않고 중단**합니다. 오류 코드: `IMAGE_WEB_LOGIN_REQUIRED`(image-login 재실행), `FOLDER_NOT_FOUND`(이름 확인), `FOLDER_PAGINATION`·`FOLDER_SCHEMA`·`FOLDER_TREE_TOO_LARGE`(웹 API 구조 변경 가능성).
+- 선택을 바꿔도 기존 노트는 삭제·이동하지 않습니다. 이후 실행에서 선택 밖 녹음을 처리하지 않을 뿐입니다. Kanban 수동 실행도 같은 선택을 따릅니다.
+- `sync` 결과 JSON의 `folder_filter`에 선택한 폴더, 폴더 안 항목 수(`recordings_in_folders`), 실제 대상 수(`selected`), 폴더에는 있으나 MCP 목록에 없는 항목 수(`not_in_mcp_inventory`)가 나옵니다. 파일이 둘 이상 든 녹음의 추가 파일이 여기에 잡힐 수 있습니다.
+- PLAUD 내부 웹 API(`/file-app/v4/folders/content`)에 의존하므로 서비스 구조가 바뀌면 유지보수가 필요합니다.
+
 ## Kanban 수동 실행 (선택)
 
 [PLAUD Kanban 사용안내](PLAUD_Kanban_사용안내.md)를 참고하세요. 설치 경로는 `gary3207/Hermes_Plugin_00.PLAUD/mac/source/kanban`입니다.

@@ -30,3 +30,21 @@ Windows 버전([`../windows/VERIFICATION.md`](../windows/VERIFICATION.md))을 ma
 - `verify_live.py`, `retry_failed.py`, `rename_notes.py` 실제 실행. 코드 경로(`find_node` 등)만 수정했습니다.
 - Intel Mac, macOS 버전별 차이. 텍스트 수집은 Windows와 같은 공식 `@plaud-ai/mcp@0.3.14`를 쓰며, npm 설치와 MCP handshake까지만 확인했습니다.
 - 실패를 Windows 전용 원인으로 분류한 판단은 테스트 로그와 코드 확인에 근거하며, Windows 환경에서의 회귀는 이 저장소 변경(파일 이동)에서 코드를 바꾸지 않았다는 점으로 갈음합니다. [`../windows`](../windows)의 코드는 이동 외 변경이 없습니다(문서의 GitHub 설치 경로와 스킬 문서의 경로 표기만 수정).
+
+## 폴더 선택 기능 (mac 1.2.0, windows 1.1.0)
+
+My files 폴더를 골라 가져오는 기능(`hermes plaud folders`)에 대한 검증입니다.
+
+**확인한 것**
+
+- 공식 MCP `list_files`·`get_file` 응답에는 폴더 정보가 없음을 실제 계정 응답으로 확인했습니다(필드: id, name, created_at, serial_number, start_at, duration). MCP 도구에도 폴더 목록 도구가 없어 PLAUD 웹 API `/file-app/v4/folders/content`를 사용합니다.
+- 로그인된 Aside의 PLAUD 웹앱이 받은 `folders/content` 응답을 읽기 전용으로 수집해(요청 헤더·토큰은 읽지 않음) 구조를 확인했습니다. 폴더는 `type=1`, 녹음 파일은 `type=2`이고, 폴더 안의 녹음은 `on_w_<32hex>` 컨테이너로 나타나며 그 hex가 MCP 녹음 ID와 일치했습니다(33/33). 그 외 `n_…` 컨테이너는 안쪽의 `file_id`로 식별합니다(`of_…`/`f_…` 모두 MCP ID와 일치).
+- 위 실제 응답을 `scan`에 재생해 MCP 인벤토리 40건과 대조했습니다. `Personal` 선택은 2건(전부 MCP와 일치, 요청 2회), `Oracle` 선택은 39건(MCP 38 + 파일이 둘인 녹음의 추가 파일 1), `Personal`+`Oracle`은 MCP 40건을 빠짐없이 덮습니다. 없는 폴더는 `FOLDER_NOT_FOUND`로 중단합니다.
+- 오프라인 테스트: Mac 엔진 179개·Kanban 50개 통과. 새 테스트(`test_folders.py` 20개, `folder_content` 4개)는 합성 폴더 트리로 재귀 선택, 하위 경로, 다중 선택, 페이지네이션, 반복 cursor·중복 거부, 깊이·노드 한도, 인증 만료 시 1회 갱신, 안전하지 않은 ID 거부, 선택 시 전체 가져오기로 되돌아가지 않음, `--set`/`--clear` 명령을 확인합니다.
+- Windows 복사본의 같은 테스트도 이 Mac에서 통과했습니다(실패 6건은 기존의 Windows 전용 원인: DPAPI 부재, OneDrive reparse tag).
+
+**검증하지 못한 것**
+
+- 플러그인의 워크스페이스 토큰으로 실제 `folders/content`를 호출하는 경로: 검증 세션에서 Keychain이 잠겨 있어 실행하지 못했습니다. 웹앱 응답 재생으로 대신했으며, 이 Mac에서 `hermes plaud folders`로 확인해야 합니다(기존 `files/detail`과 같은 `file-app/v4` 계열이라 같은 토큰이 허용될 가능성이 높지만 확인되지 않았습니다).
+- `next_cursor` 요청 인자 이름(`cursor`): 실제 계정의 폴더는 모두 한 페이지(300개 이하)여서 다음 페이지 요청을 관찰하지 못했습니다. 반복·무시되는 cursor는 중단하도록 되어 있습니다.
+- Windows에서의 실행(회사 PC의 `Oracle` 선택 포함)은 하지 못했습니다.

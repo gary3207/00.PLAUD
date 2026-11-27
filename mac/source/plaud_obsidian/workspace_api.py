@@ -9,6 +9,7 @@ import subprocess
 import time
 
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .web_media import ImageWebError, PublicHTTPSHandler, _ids, _plain_path, validate_image_url
@@ -90,28 +91,48 @@ class WorkspaceAPI:
     def __init__(self, settings):
         self.settings = settings
 
+    def _get(self, endpoint):
+        """One authenticated GET: proactive refresh, one refresh-and-retry on 401, fail closed."""
+        path = _auth_path(self.settings)
+        with _auth_lock(path):
+            auth = _load_auth(path)
+            now = time.time()
+            if auth['refresh_expires_at'] <= now:
+                raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED')
+            refreshed = auth['expires_at'] <= now + 60
+            if refreshed:
+                auth = _refresh(path, auth)
+            try:
+                return _request(auth, endpoint)
+            except _Unauthorized:
+                if refreshed:
+                    raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED') from None
+                auth = _refresh(path, auth)
+                try:
+                    return _request(auth, endpoint)
+                except _Unauthorized:
+                    raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED') from None
+
+    def folder_content(self, node_id, cursor=None):
+        """One page of a My files folder ('root' = top level); {'items': [...], 'next_cursor': ...}."""
+        if not isinstance(node_id, str) or not re.fullmatch(r'root|n_[A-Za-z0-9_]{1,100}', node_id):
+            raise ValueError('FOLDER_ID_INVALID')
+        query = 'node_id=' + node_id + '&page_size=300'
+        if cursor is not None:
+            if not isinstance(cursor, str) or not re.fullmatch(r'[A-Za-z0-9_=.+/-]{1,512}', cursor):
+                raise ValueError('FOLDER_PAGINATION')
+            query += '&cursor=' + quote(cursor, safe='')
+        try:
+            return self._get('/file-app/v4/folders/content?' + query)
+        except ImageWebError:
+            raise
+        except Exception:
+            raise ImageWebError('IMAGE_WEB_API_FAILED') from None
+
     def image_url(self, record_id, card_id):
         _ids(record_id, card_id)
         try:
-            path = _auth_path(self.settings)
-            with _auth_lock(path):
-                auth = _load_auth(path)
-                now = time.time()
-                if auth['refresh_expires_at'] <= now:
-                    raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED')
-                refreshed = auth['expires_at'] <= now + 60
-                if refreshed:
-                    auth = _refresh(path, auth)
-                try:
-                    data = _request(auth, '/file-app/v4/files/detail/' + record_id)
-                except _Unauthorized:
-                    if refreshed:
-                        raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED') from None
-                    auth = _refresh(path, auth)
-                    try:
-                        data = _request(auth, '/file-app/v4/files/detail/' + record_id)
-                    except _Unauthorized:
-                        raise ImageWebError('IMAGE_WEB_LOGIN_REQUIRED') from None
+            data = self._get('/file-app/v4/files/detail/' + record_id)
             try:
                 if data['meta']['file_id'] != record_id or not isinstance(data['relation_content_mapping'], dict):
                     raise ValueError

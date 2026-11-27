@@ -84,3 +84,7 @@ Validated on Windows using Hermes's managed Python 3.14 environment and the offi
 - A successful process exit alone is not a clean import result: inspect `failed` and `pending` in the actual execution report.
 - Empty/unavailable Highlights are not fabricated.
 - GitHub verification proves installation of the published plugin on the existing Windows host, not a fresh OS install or transfer of PLAUD/model authentication. New installations still need their own credentials.
+
+## v1.1.0 폴더 선택 (Windows에서 아직 실행하지 않음)
+
+My files 폴더를 골라 가져오는 `hermes plaud folders`를 추가했습니다(공통 코드, 설명은 README의 「가져올 폴더 선택」). Windows 머신에서는 실행하지 않았습니다. 플랫폼 중립 로직의 테스트는 macOS에서 통과했고(`test_folders.py`, `folder_content` 테스트), 세부 검증과 한계는 [`../mac/VERIFICATION.md`](../mac/VERIFICATION.md)의 「폴더 선택 기능」에 있습니다. 회사 PC에서 `hermes plaud image-login` 후 `hermes plaud folders`로 `Oracle` 선택을 확인해야 합니다.

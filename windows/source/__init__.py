@@ -25,8 +25,11 @@ def parser(existing=None):
     configure = commands.add_parser('configure', add_help=False)
     configure.add_argument('--vault', required=True)
     configure.add_argument('--output', required=True)
-    for name in ('status', 'login', 'sync', 'image-login', 'images'):
+    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders'):
         command = commands.add_parser(name, add_help=False)
+        if name == 'folders':
+            command.add_argument('--set', nargs='+', dest='set_folders', metavar='FOLDER')
+            command.add_argument('--clear', action='store_true')
         if name == 'login':
             command.add_argument('--aside', action='store_true',
                                  help='Emit an OAuth URL for the Aside browser and wait for user approval')
@@ -38,8 +41,29 @@ def settings(ctx):
     state = get_hermes_home() / 'plugin-data' / 'hermes-plaud'
     return {'vault': ctx.get_config('vault', ''), 'output': ctx.get_config('output', ''),
             'aside_profile': ctx.get_config('aside_profile', ''),
+            'folders': ctx.get_config('folders', []),
             'state': str(state), 'runtime': str(state / 'runtime'),
             'node': str(Path(shutil.which('node') or 'missing-node').resolve())}
+
+
+def folder_command(ctx, config, args):
+    """List My files folders, save the import selection (--set), or import everything again (--clear)."""
+    from plaud_obsidian.folders import key, normalize, scan
+    from plaud_obsidian.workspace_api import WorkspaceAPI
+    if args.clear:
+        ctx.set_config('folders', [])
+        return {'selected': [], 'import_scope': 'all'}
+    tree, _, _ = scan(WorkspaceAPI(config))
+    known = {key(item['path']): item['path'] for item in tree}
+    selected = normalize(args.set_folders if args.set_folders else config.get('folders'))
+    unknown = [name for name in selected if key(name) not in known]
+    if args.set_folders:
+        if unknown:
+            return {'success': False, 'error': 'FOLDER_NOT_FOUND', 'unknown': unknown, 'available': list(known.values())}
+        selected = [known[key(name)] for name in selected]
+        ctx.set_config('folders', selected)
+    return {'selected': selected, 'import_scope': 'selected folders and their subfolders' if selected else 'all',
+            'unknown_in_settings': unknown, 'folders': tree}
 
 
 def execute(ctx, args):
@@ -60,6 +84,8 @@ def execute(ctx, args):
         if args.action == 'login' and getattr(args, 'aside', False):
             from plaud_obsidian.aside_login import run_login
             return json.dumps({'authenticated': run_login(config) == 0})
+        if args.action == 'folders':
+            return json.dumps(folder_command(ctx, config, args), ensure_ascii=False)
         if args.action == 'image-login':
             from plaud_obsidian.web_media import open_login
             return json.dumps(open_login(config))
@@ -70,6 +96,8 @@ def execute(ctx, args):
                 return json.dumps(source.login())
             translator = Translator(ctx.llm.complete_structured, config['state'])
             report = sync(config, source, translator)
+            if getattr(source, 'folder_filter', None):
+                report['folder_filter'] = source.folder_filter
         return json.dumps(report, ensure_ascii=False)
     except Exception as exc:
         return json.dumps({'success': False, 'error': safe_error(exc)})
@@ -86,6 +114,6 @@ def register(ctx):
         except Exception as exc:
             return json.dumps({'success': False, 'error': safe_error(exc)})
     ctx.register_command('plaud', command, description='수동 PLAUD 원문·전체 한국어 번역 Import',
-                         args_hint='configure|status|login|sync|image-login|images', argument_mode='text')
+                         args_hint='configure|status|login|sync|image-login|images|folders', argument_mode='text')
     ctx.register_cli_command('plaud', 'Manual PLAUD to Obsidian import', parser,
                              lambda args: print(execute(ctx, args)))

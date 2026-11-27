@@ -129,6 +129,53 @@ class APITests(FixtureCase):
         data.update(changes)
         return {'status': 0, 'data': data}
 
+    def folder_reply(self, **changes):
+        return {'status': 0, 'data': dict({'items': [], 'next_cursor': ''}, **changes)}
+
+    def test_folder_content_uses_the_same_auth_and_quotes_the_cursor(self):
+        api = self.boot()
+        calls, transport = self.transport(api, [self.folder_reply(), self.folder_reply()])
+        with transport:
+            client = api.WorkspaceAPI(self.settings)
+            self.assertEqual(client.folder_content('root'), {'items': [], 'next_cursor': ''})
+            client.folder_content('n_system_mem_g99PGushvX_1', 'ab+/=')
+        self.assertEqual(calls[0].full_url, ORIGIN + '/file-app/v4/folders/content?node_id=root&page_size=300')
+        self.assertEqual(calls[1].full_url, ORIGIN + '/file-app/v4/folders/content?node_id=n_system_mem_g99PGushvX_1&page_size=300&cursor=ab%2B%2F%3D')
+        self.assertEqual(dict(calls[0].header_items()), {'Authorization': 'Bearer ARTIFICIAL-ACCESS-SECRET',
+                         'Accept': 'application/json', 'X-scope-type': 'workspace',
+                         'X-scope-id': 'ws_artificial', 'User-agent': 'Hermes-PLAUD-Obsidian (direct API client)'})
+
+    def test_folder_content_rejects_unsafe_ids_before_any_request(self):
+        api = self.boot()
+        calls, transport = self.transport(api, [])
+        with transport:
+            client = api.WorkspaceAPI(self.settings)
+            for node in ('', 'n_', '../x', 'root/../x', 'n_a?b=1', 'n_a&x', 5, None):
+                with self.subTest(node=node), self.assertRaisesRegex(ValueError, '^FOLDER_ID_INVALID$'):
+                    client.folder_content(node)
+            for cursor in ('', 'a b', 'a&b=1', 'x' * 513, 5):
+                with self.subTest(cursor=cursor), self.assertRaisesRegex(ValueError, '^FOLDER_PAGINATION$'):
+                    client.folder_content('root', cursor)
+        self.assertEqual(calls, [])
+
+    def test_folder_content_refreshes_once_after_an_expired_token(self):
+        from urllib.error import HTTPError
+        api = self.boot()
+        calls, transport = self.transport(api, [HTTPError(ORIGIN, 401, 'x', Message(), None), self.refresh_reply(), self.folder_reply()])
+        with transport:
+            self.assertEqual(api.WorkspaceAPI(self.settings).folder_content('root')['items'], [])
+        self.assertEqual([r.get_method() for r in calls], ['GET', 'POST', 'GET'])
+        self.assertEqual(calls[2].get_header('Authorization'), 'Bearer ARTIFICIAL-ROTATED-ACCESS')
+
+    def test_folder_content_errors_stay_inside_fixed_codes(self):
+        api = self.boot()
+        for reply in ({'status': 1}, {'status': 0, 'data': 'x'}, OSError('ARTIFICIAL-ACCESS-SECRET')):
+            with self.subTest(reply=reply):
+                calls, transport = self.transport(api, [reply])
+                with transport, self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_(RESPONSE_INVALID|API_FAILED)$') as caught:
+                    api.WorkspaceAPI(self.settings).folder_content('root')
+                self.assertNotIn('SECRET', str(caught.exception))
+
     def test_expiring_access_refreshes_once_then_gets_with_rotated_credentials(self):
         api = self.boot(expires_in=30)
         calls, transport = self.transport(api, [self.refresh_reply(), self.detail()])
