@@ -150,11 +150,12 @@ class NativePlaud:
         if not selected:
             return records
         from .workspace_api import WorkspaceAPI
-        ids = folders.recording_ids(WorkspaceAPI(self.settings), selected)
-        kept = [record for record in records if folders.core_id(record['id']) in ids]
+        ids = folders.recording_folders(WorkspaceAPI(self.settings), selected)
+        kept = [dict(record, folder=ids[folders.core_id(record['id'])])
+                for record in records if folders.core_id(record['id']) in ids]
         known = {folders.core_id(record['id']) for record in records}
         self.folder_filter = {'folders': selected, 'recordings_in_folders': len(ids),
-                              'selected': len(kept), 'not_in_mcp_inventory': len(ids - known)}
+                              'selected': len(kept), 'not_in_mcp_inventory': len(ids.keys() - known)}
         return kept
 
     def _all_records(self):
@@ -191,6 +192,8 @@ class NativePlaud:
         if result['id'] != file_id:
             raise ValueError('PLAUD_RECORD_ID_MISMATCH')
         result.update(artifacts=[], pending=[])
+        if row.get('folder'):
+            result['folder'] = row['folder']
         sources, notes = file.get('source_list', []), file.get('note_list', [])
         sources = [] if sources is None else sources
         notes = [] if notes is None else notes

@@ -62,7 +62,8 @@ def scan(api, selected=None):
     """Walk My files. Returns (folders, ids, found).
 
     folders: [{'path', 'recordings', 'subfolders'}] for each real folder visited, parents first.
-    ids: recording core IDs inside the selected folders and their descendants.
+    ids: {recording core ID: selected folder path} for recordings inside the selected folders and their
+    descendants; the deepest selected folder wins.
     found: normalized keys of selected folders that exist.
     selected=None walks everything (listing); otherwise only branches that lead to a selection.
 
@@ -71,7 +72,7 @@ def scan(api, selected=None):
     every file entry counts, so folder totals can include files the MCP inventory does not list.
     """
     wanted = {key(path) for path in selected or ()}
-    folders, ids, found, visited = [], set(), set(), [0]
+    folders, ids, found, visited = [], {}, set(), [0]
 
     def visit(node_id, path, inside, depth):
         """Returns recording IDs when the node is a recording container, None when it is a folder."""
@@ -83,7 +84,7 @@ def scan(api, selected=None):
         files = [file for file in files if file]
         if entries and all(item.get('type') == 2 for item in entries):
             if inside:
-                ids.update(files)
+                ids.update(dict.fromkeys(files, inside))
             return files
         summary = {'path': '/'.join(path), 'recordings': 0, 'subfolders': 0}
         if path:
@@ -100,7 +101,7 @@ def scan(api, selected=None):
                 continue
             child = path + [name]
             child_key = key('/'.join(child))
-            hit = inside or child_key in wanted
+            hit = '/'.join(child) if child_key in wanted else inside
             if child_key in wanted:
                 found.add(child_key)
             if selected is None or hit or any(w.startswith(child_key + '/') for w in wanted):
@@ -111,16 +112,20 @@ def scan(api, selected=None):
                     direct.update(nested)
         summary['recordings'] = len(direct)
         if inside:
-            ids.update(direct)
+            ids.update(dict.fromkeys(direct, inside))
         return None
 
-    visit('root', [], False, 0)
+    visit('root', [], '', 0)
     return folders, ids, found
 
 
-def recording_ids(api, selected):
-    """Core IDs of every recording in the selected folders; unknown folder -> FOLDER_NOT_FOUND."""
+def recording_folders(api, selected):
+    """{core ID: selected folder path} for every recording in the selected folders; unknown -> FOLDER_NOT_FOUND."""
     _, ids, found = scan(api, selected)
     if any(key(path) not in found for path in selected):
         raise ValueError('FOLDER_NOT_FOUND')
     return ids
+
+
+def recording_ids(api, selected):
+    return set(recording_folders(api, selected))

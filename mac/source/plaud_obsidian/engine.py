@@ -123,12 +123,19 @@ def record_id(value):
     return value
 
 
+def folder_parts(folder):
+    """Selected PLAUD folder path -> safe directory names (nesting kept); () when no folder."""
+    clean = lambda part: re.sub(r'\s+', ' ', re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]#^]', ' ', part)).strip(' .')
+    return tuple(clean(part) or '이름 없음' for part in (folder or '').split('/') if part.strip())
+
+
 def readable_target(output, record, key, existing=None, reserved=()):
     """Use source wall-clock time, not a guessed timezone conversion."""
     record_id(record['id'])
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,160}", key):
         raise RuntimeError("INVALID_ARTIFACT_KEY")
-    parent = existing.parent if existing is not None else output
+    root = output.joinpath(*folder_parts(record.get('folder')))
+    parent = existing.parent if existing is not None else root
     value = record.get('start_at') or record.get('created_at')
     try:
         if isinstance(value, (int, float)) and not isinstance(value, bool):
@@ -137,11 +144,11 @@ def readable_target(output, record, key, existing=None, reserved=()):
             date = datetime.fromisoformat(str(value).replace('Z', '+00:00'))
         prefix = date.strftime('%Y-%m-%d %H-%M-%S')
         if existing is None:
-            parent = output / f'{date.year:04d}' / f'{date.month:02d}'
+            parent = root / f'{date.year:04d}' / f'{date.month:02d}'
     except (ValueError, TypeError, OverflowError, OSError):
         prefix = '날짜 미상'
         if existing is None:
-            parent = output / prefix
+            parent = root / prefix
     title = re.sub(r'[<>:"/\\|?*\x00-\x1f\[\]#^]', ' ', record.get('title') or '제목 없음')
     title = re.sub(r'\s+', ' ', title).strip(' .') or '제목 없음'
     suffix = ' - ' + key.split('-')[0]

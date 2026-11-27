@@ -1,6 +1,7 @@
 """Folder selection: synthetic My files trees only; no account, network or Keychain."""
 import importlib.util
 import json
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -56,7 +57,7 @@ class FolderScanTests(unittest.TestCase):
         self.assertEqual({f['path']: (f['recordings'], f['subfolders']) for f in tree},
                          {'Recordings': (0, 0), 'Personal': (1, 2), 'Personal/Work': (3, 0),
                           'Personal/Home': (0, 0), 'Oracle': (2, 0)})
-        self.assertEqual(ids, set())
+        self.assertEqual(ids, {})
 
     def test_selected_folder_includes_descendants_and_skips_other_branches(self):
         api = FakeAPI(TREE)
@@ -124,6 +125,13 @@ class FolderScanTests(unittest.TestCase):
         with patch.object(folders, 'MAX_NODES', 3), self.assertRaisesRegex(ValueError, '^FOLDER_TREE_TOO_LARGE$'):
             folders.scan(FakeAPI(TREE))
 
+    def test_each_recording_maps_to_its_deepest_selected_folder(self):
+        self.assertEqual(folders.recording_folders(FakeAPI(TREE), ['Personal/Work', 'Oracle']),
+                         {hexid(2): 'Personal/Work', hexid(3): 'Personal/Work', hexid(7): 'Personal/Work',
+                          hexid(4): 'Oracle', hexid(5): 'Oracle'})
+        both = folders.recording_folders(FakeAPI(TREE), ['personal', 'Personal/Work'])  # parent + child: child wins
+        self.assertEqual((both[hexid(1)], both[hexid(2)]), ('Personal', 'Personal/Work'))
+
     def test_normalize_and_core_id(self):
         self.assertEqual(folders.normalize(' Personal , Oracle/Sub ,personal,'), ['Personal', 'Oracle/Sub'])
         self.assertEqual(folders.normalize(['A / B', 'a/b', '']), ['A/B'])
@@ -175,6 +183,16 @@ class ProviderFilterTests(unittest.TestCase):
         self.assertEqual(native.folder_filter, {'folders': ['Personal'], 'recordings_in_folders': 4, 'selected': 3,
                                                 'not_in_mcp_inventory': 1})  # recording 7 is a second file the MCP does not list
 
+    def test_kept_records_carry_their_folder_and_read_record_keeps_it(self):
+        with patch('plaud_obsidian.workspace_api.WorkspaceAPI', return_value=FakeAPI(TREE)):
+            native = self.native({'folders': ['Personal/Work', 'Oracle']})
+            kept = native.list_records()
+        self.assertEqual({r['id']: r['folder'] for r in kept},
+                         {'of_' + hexid(2): 'Personal/Work', 'f_' + hexid(3): 'Personal/Work', 'of_' + hexid(4): 'Oracle'})
+        native.transport = SimpleNamespace(call=lambda name, args: {'id': args['file_id'], 'name': 'T'})
+        self.assertEqual(native.read_record(kept[0])['folder'], 'Personal/Work')
+        self.assertNotIn('folder', native.read_record({'id': 'of_' + hexid(9)}))
+
     def test_recordings_missing_from_the_inventory_are_reported_not_hidden(self):
         with patch('plaud_obsidian.workspace_api.WorkspaceAPI', return_value=FakeAPI(TREE)):
             native = self.native({'folders': 'Oracle'})  # comma-separated string form
@@ -191,6 +209,23 @@ class ProviderFilterTests(unittest.TestCase):
         with patch('plaud_obsidian.workspace_api.WorkspaceAPI', return_value=broken):
             with self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_LOGIN_REQUIRED$'):
                 self.native({'folders': ['Personal']}).list_records()
+
+
+class OutputPathTests(unittest.TestCase):
+    def test_notes_go_under_output_folder_year_month_and_none_keeps_the_old_layout(self):
+        from plaud_obsidian import engine
+        out = Path(tempfile.mkdtemp()).resolve()
+        rec = {'id': 'of_' + hexid(1), 'title': 'T', 'start_at': '2026-03-05T10:00:00Z'}
+        self.assertEqual(engine.readable_target(out, rec, 'Summary').parent, out / '2026' / '03')
+        self.assertEqual(engine.readable_target(out, dict(rec, folder='Oracle'), 'Summary').parent, out / 'Oracle' / '2026' / '03')
+        self.assertEqual(engine.readable_target(out, dict(rec, folder='Personal/Work'), 'Summary').parent,
+                         out / 'Personal' / 'Work' / '2026' / '03')
+        self.assertEqual(engine.readable_target(out, dict(rec, folder='X', start_at=None), 'Summary').parent, out / 'X' / '날짜 미상')
+
+    def test_folder_names_cannot_escape_the_output_folder(self):
+        from plaud_obsidian import engine
+        self.assertEqual(engine.folder_parts('../a:b/..'), ('이름 없음', 'a b', '이름 없음'))
+        self.assertEqual(engine.folder_parts(None), ())
 
 
 class Context:
