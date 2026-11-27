@@ -5,10 +5,10 @@
 node_modules/
 .venv/
 __pycache__/
-source/state/
-source/evidence/
-source/worktrees/
-source/.graphify-cache/
-source/kanban/test-sandboxes/
+**/source/state/
+**/source/evidence/
+**/source/worktrees/
+**/source/.graphify-cache/
+**/source/kanban/test-sandboxes/
 /hermes-plaud-*.zip
 /PLAUD_Setup.md

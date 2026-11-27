@@ -1,4 +1,6 @@
-# PLAUD Import — Kanban 수동 실행
+# PLAUD Import — Kanban 수동 실행 (macOS)
+
+> macOS 버전입니다. Windows는 [`../windows/PLAUD_Kanban_사용안내.md`](../windows/PLAUD_Kanban_사용안내.md)입니다. 아래에서 `source/...`는 이 `mac/` 폴더 기준입니다.
 
 기존 Import 엔진 `hermes-plaud`에 선택적으로 연결하는 별도 플러그인 `hermes-plaud-kanban`입니다. 엔진을 복제하지 않고 동일 Profile에 설치된 엔진·설정·번역·캐시를 재사용합니다. 자동 시간 예약은 없으며, 사용자가 Ready로 이동한 대기 카드만 실행합니다.
 
@@ -8,7 +10,7 @@
 - `source/kanban/`: Kanban 연결 플러그인 `plugin.yaml`, `__init__.py`, `plaud_kanban.py` 및 합성 오프라인 테스트.
 - `source/kanban/skills/plaud-kanban-manual-jobs/SKILL.md`: 플러그인이 등록하는 재설치·운영·진단 스킬. 새 Hermes 세션에서 `hermes-plaud-kanban:plaud-kanban-manual-jobs`로 조회합니다.
 - 두 플러그인은 각각 설치합니다. 엔진만 필요한 경우 기존 설치 방법이 그대로 유효합니다.
-- Kanban 실행기는 Windows 프로세스 트리 격리에 의존합니다. Linux/macOS에서의 실행은 지원 검증되지 않았으며, Windows가 아니면 실행 단계에서 실패 처리합니다.
+- Kanban 실행기는 Hermes Core의 `spawn_server(owned=True)`로 작업 프로세스를 자체 프로세스 그룹에 두고, 컨트롤러가 사라지면 Core의 소유자 감시기가 그룹을 정리합니다. 취소 때는 그룹 전체를 종료한 뒤 지문(PID+생성 시각)으로 종료를 확인합니다. 오프라인 테스트로 검증했으며 실제 Gateway dispatch는 검증하지 않았습니다.
 - 현재 Hermes 네이티브 Kanban API와 dispatch hook을 사용합니다. Hermes 업그레이드 후에는 아래 테스트와 `plugins doctor`를 다시 확인하세요.
 
 ## 설치·재구성
@@ -18,7 +20,7 @@
 그다음 같은 Profile에 연결 플러그인을 설치합니다.
 
 ```text
-hermes plugins install gary3207/Hermes_Plugin_00.PLAUD/source/kanban --no-enable --yes-deps
+hermes plugins install gary3207/Hermes_Plugin_00.PLAUD/mac/source/kanban --no-enable --yes-deps
 hermes plugins enable hermes-plaud-kanban --no-allow-tool-override
 hermes plugins doctor hermes-plaud-kanban --ci
 hermes plaud-kanban status --board default
@@ -74,7 +76,7 @@ Aside 연결은 고정된 공식 MCP 0.3.14 SDK를 재사용합니다. 다른 �
 
 Summary 표지를 함께 가져오려면 공식 MCP 로그인과 별도로 `hermes plaud image-login`을 한 번 실행합니다. 동일한 PLAUD 계정·workspace로 로그인된 **외부 Aside 브라우저**를 사용하며 Hermes 내부 preview나 기본 Edge로 대체하지 않습니다. 이후 일반 Job의 이미지 URL 조회·다운로드·토큰 갱신은 직접 API로 처리하고 브라우저를 자동 실행하지 않습니다.
 
-원본은 출력 폴더 아래 `_attachments/YYYY/MM/<녹음-ID>/`에 저장하고 Summary에 로컬 임베드합니다. 기존 노트의 이미지만 보완하려면 `hermes plaud images`를 사용합니다. 이 명령은 전체 Import나 재번역이 아닙니다. 이미지 인증 만료·계정 불일치 시 안내에 따라 `hermes plaud image-login`으로 재인증하고, 실패한 Job이나 대기 카드는 자동 재실행하지 않습니다. 인증정보는 Vault 밖에 Windows 사용자별 DPAPI로 암호화해 저장하며 Git으로 복구하지 않습니다.
+원본은 출력 폴더 아래 `_attachments/YYYY/MM/<녹음-ID>/`에 저장하고 Summary에 로컬 임베드합니다. 기존 노트의 이미지만 보완하려면 `hermes plaud images`를 사용합니다. 이 명령은 전체 Import나 재번역이 아닙니다. 이미지 인증 만료·계정 불일치 시 안내에 따라 `hermes plaud image-login`으로 재인증하고, 실패한 Job이나 대기 카드는 자동 재실행하지 않습니다. 인증정보는 Vault 밖에 로그인 Keychain의 키로 AES-GCM 암호화해 저장하며 Git으로 복구하지 않습니다. Keychain이 잠겨 있으면(SSH 원격 세션 등) 평문 저장 없이 중단합니다.
 
 ## 번역 연결 복구와 원문 보존
 
@@ -85,11 +87,12 @@ Summary 표지를 함께 가져오려면 공식 MCP 로그인과 별도로 `herm
 
 ## 오프라인 검증
 
-Hermes 모듈과 의존성을 사용할 수 있는 관리 Python으로 저장소 루트에서 실행합니다.
+Hermes 의존성이 있는 venv Python으로 `mac/` 폴더에서 실행합니다([README](README.md#개발검증) 참고).
 
 ```text
-PYTHONPATH=source python -B -m unittest discover -s source/tests -v
-PYTHONPATH=source/kanban python -B -m unittest discover -s source/kanban -p "test_*.py" -v
+HPY=$(ls -d ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
+PYTHONPATH=source:$HOME/.hermes/hermes-agent "$HPY" -B -m unittest discover -s source/tests -v
+PYTHONPATH=source/kanban:source:$HOME/.hermes/hermes-agent "$HPY" -B -m unittest discover -s source/kanban -p "test_*.py" -v
 ```
 
 Kanban 테스트는 `source/kanban/test-sandboxes/`의 폐기 가능한 보드·vault와 합성 worker를 사용합니다. 엔진은 저장소의 `source/`에서 가져오며 개인 설치 경로에 의존하지 않습니다. 테스트는 실제 계정 로그인·PLAUD 네트워크·모델 호출을 하지 않습니다.

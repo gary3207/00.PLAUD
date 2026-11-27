@@ -1,0 +1,11 @@
+name: hermes-plaud-kanban
+version: 1.1.0-macos
+description: Explicit manual recurring PLAUD job on one native Kanban board (macOS).
+author: Gary Lee
+license: MIT
+kind: standalone
+provides_tools: []
+provides_hooks:
+  - on_kanban_dispatch_tick
+requires_plugins:
+  - hermes-plaud

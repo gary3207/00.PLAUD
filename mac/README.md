@@ -1,0 +1,91 @@
+# Hermes PLAUD → Obsidian (macOS)
+
+수동 실행으로 PLAUD의 Transcript, 모든 Summary, Highlights를 원문 보존형 Markdown으로 가져오는 Hermes standalone 플러그인의 **macOS 버전**입니다. Windows 버전은 [`../windows`](../windows/README.md)입니다. 자동 시간 예약·스케줄러·Hermes Core 수정은 없습니다. 선택적 Kanban 연결 플러그인은 사용자가 Ready로 이동한 카드만 실행합니다.
+
+가져오는 내용·번역 규칙·파일명·`YYYY/MM/` 폴더·`[원문참조]`·표지 이미지 처리 등 **동작은 Windows 버전과 같습니다.** 자세한 설명은 [Windows README의 「동작」](../windows/README.md#동작) 이하를 참고하세요. 이 문서는 macOS에서 다른 부분만 적습니다.
+
+## Windows 버전과 달라진 점
+
+| 영역 | Windows | macOS |
+|---|---|---|
+| 이미지 인증 토큰 보관 | 현재 사용자 DPAPI | 로그인 Keychain에 32바이트 AES 키 보관 + AES-256-GCM 암호화(`credentials.bin`) |
+| Aside CLI 경로 | `%LOCALAPPDATA%\Aside\CLI\current\aside.exe` | `~/.local/bin/aside` (공식 설치 스크립트가 만드는 링크) |
+| Kanban 프로세스 격리 | Windows Job Object | Hermes Core `spawn_server(owned=True)`의 프로세스 그룹 + 취소 시 `killpg` |
+| 컨트롤러 분리 실행 | `CREATE_NO_WINDOW` | 새 세션(`start_new_session`) |
+| Node/npm 탐색 | PATH의 `node.exe` 옆 `node_modules/npm` | PATH의 `node`, 없으면 `~/.hermes/tools/node-*/bin/node`; npm은 `lib/node_modules/npm` |
+| 상태 경로 검사 | 원본 경로 | 심볼릭 링크를 해석(`resolve()`)한 경로로 검사 (`/var`, `~/OneDrive` 같은 링크 허용) |
+| 종료된 자식 프로세스 | 해당 없음 | zombie(미회수 종료 프로세스)를 살아 있는 것으로 보지 않음 |
+
+Kanban 스킬(`hermes-plaud-kanban:plaud-kanban-manual-jobs`)은 `platforms: [macos]`로 선언되어 macOS에서 로드됩니다.
+
+## 준비
+
+- Hermes Agent(번들 Python·Node·npm 포함), 기존 Obsidian vault와 vault 아래 출력 폴더 이름.
+- PLAUD 로그인과 Hermes 모델 인증은 별도입니다. 비밀번호·인증코드·토큰을 채팅에 제공하지 마세요.
+- **Aside 브라우저와 Aside CLI** (Summary 표지 인증에만 필요, 최초·재인증 때). 텍스트 수집·번역은 Aside 없이 동작합니다.
+
+```text
+# Aside 앱 설치·로그인 후, CLI 설치 (공식 문서: https://docs.aside.com/help/developers.md)
+curl -fsSL https://releases.aside.com/install.sh | bash
+~/.local/bin/aside --version
+~/.local/bin/aside account list          # signed in 인지 확인
+~/.local/bin/aside host profiles --host local
+```
+
+설치 스크립트는 `~/.aside/cli`와 `~/.local/bin/aside`만 만들며 sudo·셸 설정 수정이 없습니다. 이미 있으면 갱신합니다.
+
+## GitHub에서 설치
+
+```text
+hermes plugins install gary3207/Hermes_Plugin_00.PLAUD/mac/source --no-enable --yes-deps
+```
+
+설치 후 **Hermes 의존성을 import할 수 있는 Python**으로 runtime을 준비합니다. macOS의 시스템 `python3`은 안 됩니다. Hermes 환경의 venv Python은 해시 폴더 아래에 있으므로 `hermes --print-runtime-command python`으로 확인하거나 아래처럼 찾습니다(여러 개면 현재 Hermes가 쓰는 것을 사용).
+
+```text
+HPY=$(ls -d ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
+HERMES_HOME=~/.hermes PYTHONPATH=~/.hermes/hermes-agent \
+  "$HPY" -B ~/.hermes/plugins/hermes-plaud/install_local.py --runtime-only \
+  --vault "<vault 절대 경로>" --output "<vault 아래 출력 폴더>"
+hermes plugins enable hermes-plaud --no-allow-tool-override
+hermes plaud status
+hermes plaud login
+hermes plaud sync
+```
+
+`HERMES_HOME`은 사용할 Profile의 실제 홈이어야 합니다(기본 Profile은 `~/.hermes`). `--runtime-only`는 이미 설치된 동일 코드의 runtime·설정만 준비하고 코드를 덮어쓰지 않습니다. 모델 설정은 Hermes 것을 쓰므로 별도 API 키가 없습니다.
+
+npm에서 `UNABLE_TO_VERIFY_LEAF_SIGNATURE`가 나면 인증서 신뢰 문제를 먼저 해결하세요. TLS 검증을 끄지 마세요.
+
+### Summary 표지 인증 (선택)
+
+```text
+hermes plaud image-login   # 같은 PLAUD 계정으로 로그인된 외부 Aside 필요, 최초·재인증 때만
+hermes plaud images        # 기존 Summary의 표지만 보완 (재번역 없음)
+```
+
+- 토큰은 Vault 밖 `plugin-data/hermes-plaud/web-auth/credentials.bin`에 암호화되어 저장되고, 암호화 키는 **로그인 Keychain**(`hermes-plaud` / `web-auth-key`)에 있습니다. 이 Mac의 사용자와 Keychain에 묶이므로 다른 기기로 옮기면 다시 `image-login` 해야 합니다.
+- Keychain이 잠겨 있거나(예: SSH 원격 세션) 접근이 거부되면 **평문으로 저장하지 않고** `IMAGE_WEB_AUTH_INVALID`로 중단합니다. Mac의 일반(GUI) 로그인 세션에서 실행하세요. 처음에는 Keychain 접근 허용 창이 뜰 수 있습니다.
+- 키 삭제(초기화): `security delete-generic-password -s hermes-plaud -a web-auth-key` 후 `image-login`을 다시 실행합니다.
+
+## Kanban 수동 실행 (선택)
+
+[PLAUD Kanban 사용안내](PLAUD_Kanban_사용안내.md)를 참고하세요. 설치 경로는 `gary3207/Hermes_Plugin_00.PLAUD/mac/source/kanban`입니다.
+
+## 개발·검증
+
+외부 계정·모델 호출 없이 합성 자료와 임시 home/board로 검증합니다. 이 폴더(`mac/`)에서 Hermes venv Python으로 실행합니다.
+
+```text
+HPY=$(ls -d ~/.hermes/installs/*/environments/*/venv/bin/python | head -1)
+PYTHONPATH=source:$HOME/.hermes/hermes-agent "$HPY" -B -m unittest discover -s source/tests -v
+PYTHONPATH=source/kanban:source:$HOME/.hermes/hermes-agent "$HPY" -B -m unittest discover -s source/kanban -p "test_*.py" -v
+# 임시 Hermes home에서 설치·활성화·CLI 인식·MCP handshake (로그인 없음)
+PYTHONPATH=$HOME/.hermes/hermes-agent "$HPY" -B source/verify_install.py
+```
+
+검증 결과와 한계는 [VERIFICATION.md](VERIFICATION.md)에 있습니다. `verify_live.py`·`retry_failed.py`·`rename_notes.py`는 Windows 버전과 같은 운영 도우미이며 Mac에서 실제 계정으로 실행해 보지 않았습니다.
+
+## 라이선스
+
+MIT. 루트의 [LICENSE](../LICENSE)를 참고하세요.
