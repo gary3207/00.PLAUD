@@ -27,7 +27,7 @@ class FixtureCase(unittest.TestCase):
             from plaud_obsidian import workspace_api
             self.real_seal = workspace_api._seal
             # Stub the Keychain codec so these tests do not need an unlocked login Keychain.
-            codec = patch.object(workspace_api, '_seal', side_effect=lambda data, decrypt=False: data[::-1])
+            codec = patch.object(workspace_api, '_seal', side_effect=lambda data, decrypt=False, **_: data[::-1])
             codec.start()
             self.addCleanup(codec.stop)
 
@@ -66,7 +66,8 @@ class StoreTests(FixtureCase):
         self.assertEqual(auth['refresh_token'], 'ARTIFICIAL-REFRESH-SECRET')
         self.assertEqual(auth['workspace_id'], 'ws_artificial')
         self.assertEqual(auth['version'], 1)
-        self.assertEqual({p.name for p in path.parent.iterdir()}, {'credentials.bin', 'writer.lock'})
+        self.assertEqual({p.name for p in path.parent.iterdir()}, {'credentials.bin', 'key.bin', 'writer.lock'})
+        self.assertEqual(oct((path.parent / 'key.bin').stat().st_mode & 0o777), '0o600')
 
 
 RID = 'f_' + 'a' * 32
@@ -424,13 +425,17 @@ class APITests(FixtureCase):
                 api.WorkspaceAPI(self.settings).image_url(RID, CARD)
             build.assert_not_called()
 
-    def test_locked_keychain_fails_closed_without_plaintext_fallback(self):
+    def test_locked_keychain_uses_key_file_and_keeps_ciphertext_opaque(self):
         api = self.module()
         locked = subprocess.CompletedProcess([], 36, '', 'User interaction is not allowed.')
-        with patch.object(api, '_seal', self.real_seal), patch.object(api, '_keychain', return_value=locked), \
-                self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_AUTH_INVALID$'):
-            api._seal(b'ARTIFICIAL-SECRET')
-        self.assertFalse(Path(self.settings['state']).exists())
+        key_path = Path(self.tmp.name) / 'key.bin'
+        with patch.object(api, '_seal', self.real_seal), patch.object(api, '_keychain', return_value=locked):
+            sealed = api._seal(b'ARTIFICIAL-SECRET', key_path=key_path)
+            self.assertNotIn(b'ARTIFICIAL', sealed)
+            self.assertEqual(api._seal(sealed, decrypt=True, key_path=key_path), b'ARTIFICIAL-SECRET')
+            key_path.unlink()  # key lost: fail closed, never plaintext
+            with self.assertRaisesRegex(RuntimeError, '^IMAGE_WEB_AUTH_INVALID$'):
+                api._seal(sealed, decrypt=True, key_path=key_path)
 
     def test_expiry_refresh_does_not_refresh_again_after_401(self):
         from urllib.error import HTTPError

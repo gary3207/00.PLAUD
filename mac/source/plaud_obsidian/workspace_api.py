@@ -155,34 +155,47 @@ def _keychain(*args, stdin=None):
     return subprocess.run([_SECURITY, *args], input=stdin, capture_output=True, text=True, timeout=15)
 
 
-def _keychain_key(create):
-    """32-byte AES key in the login Keychain; only created when sealing."""
-    where = [KEYCHAIN_FILE] if KEYCHAIN_FILE else []
-    found = _keychain('find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w', *where)
-    if found.returncode == 0:
-        return bytes.fromhex(found.stdout.strip())
-    if not create:
-        raise ValueError
-    key = os.urandom(32)
-    # `security -i` reads the command from stdin, so the key never appears in argv/ps.
-    _keychain('-i', stdin='add-generic-password -s %s -a %s -w %s %s\n' % (
-        KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT, key.hex(), '"%s"' % KEYCHAIN_FILE if KEYCHAIN_FILE else ''))
-    if _keychain_key(False) != key:
-        raise ValueError
+def _keychain_key():
+    found = _keychain('find-generic-password', '-s', KEYCHAIN_SERVICE, '-a', KEYCHAIN_ACCOUNT, '-w',
+                      *([KEYCHAIN_FILE] if KEYCHAIN_FILE else []))
+    return bytes.fromhex(found.stdout.strip()) if found.returncode == 0 else None
+
+
+def _file_key(path, create):
+    """0600 key file next to credentials: the login Keychain is unreadable from launchd Background sessions
+    (security rc=36), where Jobs run. shortcut: key sits beside the ciphertext, so protection is file
+    permissions only; upgrade if the state dir becomes shared."""
+    try:
+        return bytes.fromhex(path.read_text().strip())
+    except FileNotFoundError:
+        if not create:
+            return None
+    key = _keychain_key() or os.urandom(32)  # seed from a legacy Keychain key so older credentials still decrypt
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'w') as stream:
+        stream.write(key.hex())
     return key
 
 
-def _seal(data, *, decrypt=False):
-    """macOS counterpart of Windows DPAPI: AES-256-GCM with a Keychain-held key."""
+def _seal(data, *, decrypt=False, key_path):
+    """AES-256-GCM; key file first, legacy Keychain key as decrypt fallback."""
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
         if decrypt:
             if data[:4] != _MAGIC:
                 raise ValueError
-            out = AESGCM(_keychain_key(False)).decrypt(data[4:16], data[16:], _MAGIC)
+            for key in (_file_key(key_path, False), _keychain_key()):
+                try:
+                    out = AESGCM(key).decrypt(data[4:16], data[16:], _MAGIC) if key else None
+                except Exception:
+                    out = None
+                if out:
+                    break
+            else:
+                raise ValueError
         else:
             nonce = os.urandom(12)
-            out = _MAGIC + nonce + AESGCM(_keychain_key(True)).encrypt(nonce, data, _MAGIC)
+            out = _MAGIC + nonce + AESGCM(_file_key(key_path, True)).encrypt(nonce, data, _MAGIC)
         if not 0 < len(out) <= MAX_AUTH_BYTES:
             raise ValueError
         return out
@@ -265,7 +278,7 @@ def _write_auth(path, auth):
     raw = json.dumps(auth, allow_nan=False, separators=(',', ':')).encode('utf-8')
     if not 0 < len(raw) <= MAX_AUTH_BYTES:
         raise ImageWebError('IMAGE_WEB_AUTH_INVALID')
-    encrypted = _seal(raw)
+    encrypted = _seal(raw, key_path=path.parent / 'key.bin')
     if not 0 < len(encrypted) <= MAX_AUTH_BYTES:
         raise ImageWebError('IMAGE_WEB_AUTH_INVALID')
     _plain_path(path)
@@ -283,7 +296,7 @@ def _load_auth(path):
             encrypted = stream.read(MAX_AUTH_BYTES + 1)
         if len(encrypted) > MAX_AUTH_BYTES:
             raise ValueError
-        raw = _seal(encrypted, decrypt=True)
+        raw = _seal(encrypted, decrypt=True, key_path=path.parent / 'key.bin')
         if not 0 < len(raw) <= MAX_AUTH_BYTES:
             raise ValueError
         auth = json.loads(raw)
