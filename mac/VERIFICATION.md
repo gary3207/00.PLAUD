@@ -15,6 +15,7 @@ Windows 버전([`../windows/VERIFICATION.md`](../windows/VERIFICATION.md))을 ma
 | 플러그인 오프라인 테스트 `source/tests` | 155개 통과, 3개 skip (Windows 전용: junction 2, OneDrive reparse tag 1) |
 | Kanban 오프라인 테스트 `source/kanban` | 50개 통과 (취소 시 프로세스 트리 종료·crash 복구·중복 실행 방지 포함) |
 | 격리 설치 `source/verify_install.py` | PASS: 임시 Hermes home에 설치, `npm install @plaud-ai/mcp@0.3.14`, 활성화, 새 CLI 인식, 설정, 실제 MCP handshake. 로그인 시도 없음, 기존 Profile 수정 없음 |
+| GitHub 고정 commit 설치 (`verify_install.py --repo gary3207/Hermes_Plugin_00.PLAUD/mac/source --revision 35b1c83b7900fcbfcc88c2ef50b784145cdc5183 --kanban`) | PASS: 엔진·Kanban 설치(payload 12·4개 동일), 새 CLI 인식, 설정, MCP handshake, 번들 스킬 `hermes-plaud-kanban:plaud-kanban-manual-jobs` 조회(macOS), 대기 카드가 자동 시작되지 않음. 계정 로그인·Import 시도 없음. 이 SHA 이후 commit은 문서만 변경 |
 | Keychain 암·복호화 | 임시(비밀번호 없는) Keychain 파일에서 `security` CLI 경로 전체 검증: 왕복 복호화, 변조·비정상 입력 거부, 평문 미노출, 키가 `ps`에 노출되지 않음(`security -i` 표준입력 사용), 복호화는 키를 새로 만들지 않음 |
 | Keychain 접근 불가 시 | 평문 저장 없이 `IMAGE_WEB_AUTH_INVALID`로 중단 (단위 테스트) |
 | Aside CLI 실제 호출 | `aside repl --host local --profile <ID> --json` 이 실제 Aside에서 응답. 플러그인이 쓰는 인자 형식과 동일 |
@@ -25,7 +26,6 @@ Windows 버전([`../windows/VERIFICATION.md`](../windows/VERIFICATION.md))을 ma
 
 - **로그인 Keychain 실사용**: 검증 세션에서 Keychain이 잠겨 있어 임시 Keychain 파일로 대체했습니다. 일반 GUI 세션에서 첫 `hermes plaud image-login`이 정상 저장·재사용되는지는 사용자 Mac에서 확인이 필요합니다.
 - **실제 PLAUD 계정 Import·번역·표지 다운로드·`image-login`**: 수행하지 않았습니다. 계정 로그인이 필요한 경로입니다.
-- **GitHub 경로 설치** (`.../mac/source`): 브랜치를 올린 뒤 정확한 commit SHA로 `verify_install.py --repo ... --revision ... --kanban`을 별도로 확인해야 합니다.
 - **Kanban 실제 Gateway dispatch**와 Desktop 카드 조작.
 - `verify_live.py`, `retry_failed.py`, `rename_notes.py` 실제 실행. 코드 경로(`find_node` 등)만 수정했습니다.
 - Intel Mac, macOS 버전별 차이. 텍스트 수집은 Windows와 같은 공식 `@plaud-ai/mcp@0.3.14`를 쓰며, npm 설치와 MCP handshake까지만 확인했습니다.
