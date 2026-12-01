@@ -118,13 +118,14 @@ class ErrorDetailTest(unittest.TestCase):
         self.assertIn('Aside', body)
         self.assertIn('재로그인', body)
 
-    def test_web_auth_during_media_does_not_mark_the_record_failed(self):
+    def test_web_auth_during_media_preserves_only_the_previous_failure(self):
         from contextlib import nullcontext
         from plaud_obsidian import engine
         from plaud_obsidian.web_media import ImageWebError
         class Source:
-            def list_records(self): return [{'id':'a'*32}]
+            def list_records(self): return [{'id':'b'*32}, {'id':'a'*32}]
             def read_record(self, row):
+                if row['id'] == 'b'*32: raise ValueError('PLAUD_ID_INVALID')
                 return dict(id=row['id'],title='합성 자료',created_at='2026-01-01T00:00:00Z',
                             artifacts=[dict(key='Summary-fixture',kind='Summary',text='한국어 요약')],pending=[])
         class Translator:
@@ -144,7 +145,12 @@ class ErrorDetailTest(unittest.TestCase):
                         side_effect=ImageWebError('IMAGE_WEB_AUTH_INVALID')),
                   patch('plaud_obsidian.aside_login.assist_login',return_value=False) as login):
                 report = job.worker(run,runtime=lambda:(engine,config,nullcontext(Source()),Translator()))
-            self.assertEqual(('auth_pending',3,[]),(report['outcome'],report['phase'],report['failed']))
+            self.assertEqual(('auth_pending',3), (report['outcome'],report['phase']))
+            self.assertEqual([engine.safe_error(ValueError('PLAUD_ID_INVALID'))], report['failed'])
+            self.assertEqual(['PLAUD_ID_INVALID'], [item['code'] for item in report['errors']])
+            body = job.card_body(dict(started='fixture',directory=str(run),run=1,token='fixture'),report)
+            self.assertIn('실패: PLAUD_ID_INVALID',body)
+            self.assertIn('인증 보류',body)
             login.assert_called_once_with(config,'web')
 
 

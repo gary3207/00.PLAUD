@@ -74,7 +74,7 @@ class AsideLoginTest(unittest.TestCase):
                   ImageWebError('IMAGE_WEB_LOGIN_REQUIRED'), {'authenticated': True}]) as verify,
               patch.object(aside_login.time, 'sleep')):
             self.assertTrue(aside_login.assist_login({}, 'web'))
-            opened.assert_called_once_with({})
+            opened.assert_called_once_with({}, allow_account_switch=True)
             self.assertEqual(verify.call_count, 2)
 
     def test_web_stops_polling_when_window_expires(self):
@@ -84,6 +84,19 @@ class AsideLoginTest(unittest.TestCase):
               patch.object(aside_login.time, 'monotonic', side_effect=[0, 601])):
             self.assertFalse(aside_login.assist_login({}, 'web'))
             verify.assert_not_called()
+
+    def test_wrong_aside_account_opens_once_and_waits_for_an_account_switch(self):
+        from plaud_obsidian import aside_login
+        from plaud_obsidian.web_media import ImageWebError
+        wrong = ImageWebError('IMAGE_WEB_AUTH_IDENTITY')
+        with (patch('plaud_obsidian.web_media.WebMedia'),
+              patch('plaud_obsidian.web_media.open_aside') as opener,
+              patch('plaud_obsidian.workspace_login.bootstrap_web_auth', side_effect=[
+                  wrong, wrong, {'authenticated': True}]) as verify,
+              patch.object(aside_login.time, 'sleep')):
+            self.assertTrue(aside_login.assist_login({}, 'web'))
+            opener.assert_called_once_with({}, 'https://web.plaud.ai/')
+            self.assertEqual(3, verify.call_count)
 
 
 if __name__ == '__main__':

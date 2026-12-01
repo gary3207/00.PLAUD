@@ -105,6 +105,8 @@ try {
 class AuthPending(RuntimeError):
     """The user has not completed assisted login; not an Import failure."""
 
+    failures: tuple[dict, ...] = ()
+
 
 def assist_login(settings, kind):
     if kind == 'mcp':
@@ -113,7 +115,7 @@ def assist_login(settings, kind):
         raise ValueError('INVALID_AUTH_KIND')
     from .web_media import ImageWebError, open_login
     from .workspace_login import bootstrap_web_auth
-    if open_login(settings).get('authenticated') is True:
+    if open_login(settings, allow_account_switch=True).get('authenticated') is True:
         return True
     deadline = time.monotonic() + 600
     while time.monotonic() + 10 < deadline:
@@ -121,7 +123,7 @@ def assist_login(settings, kind):
         try:
             return bootstrap_web_auth(settings).get('authenticated') is True
         except ImageWebError as exc:
-            if str(exc) != 'IMAGE_WEB_LOGIN_REQUIRED':
+            if str(exc) not in ('IMAGE_WEB_LOGIN_REQUIRED', 'IMAGE_WEB_AUTH_IDENTITY'):
                 raise
     return False
 

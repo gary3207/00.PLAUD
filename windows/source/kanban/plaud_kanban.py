@@ -302,6 +302,8 @@ def card_body(active, report):
         lines += [f'{auth or "PLAUD"} 인증을 완료하지 못했습니다. Aside와 계정을 확인한 뒤 새 대기 카드를 Ready로 옮기세요.']
     elif auth and not report.get('ended'):
         lines += [f'**{auth} 인증 대기** · Aside에서 로그인·승인하면 같은 카드에서 자동으로 계속합니다.']
+        if report.get('auth_wait') == 'web':
+            lines.append('Aside가 다른 PLAUD 계정에 연결돼 있다면 기본 PLAUD 로그인과 같은 계정으로 전환하세요.')
     if report.get('ended'):
         lines.append(f"종료: {display_time(report['ended'])} · 총 소요: {format_duration(report.get('seconds',0))}")
     failed_phase=report.get('failure_phase')
@@ -721,7 +723,9 @@ def worker(run_dir, runtime=None):
     except Exception as exc:
         report: dict[str, Any] = dict(last,started=started,ended=now(),seconds=time.monotonic()-clock)
         if isinstance(exc, auth_pending_types):
-            report.update(outcome='auth_pending',auth_wait=str(exc),failed=[])
+            failures = getattr(exc, 'failures', ())
+            report.update(outcome='auth_pending',auth_wait=str(exc),failed=[r['error'] for r in failures],
+                          errors=[r['diagnostic'] for r in failures if r.get('diagnostic')])
         else:
             report.update(outcome='failed',failed=[safe_code(exc)],failure_phase=last['phase'],
                           errors=diagnostic(run_dir,'worker',exc))

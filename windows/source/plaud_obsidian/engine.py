@@ -543,7 +543,8 @@ def sync(settings, source, translator, progress=None, *, media_source=None):
                     target_index[(rid, artifact['key'])] = [target]
                     report["created" if existing is None else "updated"] += 1
                     report["targets"].append(str(target))
-            except AuthPending:
+            except AuthPending as exc:
+                exc.failures = tuple(report['failed'])
                 raise
             except Exception as exc:
                 failure = {"record_id": rid, "error": safe_error(exc)}

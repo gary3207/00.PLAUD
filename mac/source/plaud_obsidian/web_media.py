@@ -242,14 +242,15 @@ class WebMedia:
             raise ImageWebError('IMAGE_WEB_FAILED') from None
 
 
-def open_login(settings):
+def open_login(settings, *, allow_account_switch=False):
     """Issue fresh API credentials; expose Aside if the user must sign in first."""
     WebMedia(settings)
     from .workspace_login import bootstrap_web_auth
     try:
         return bootstrap_web_auth(settings)
     except ImageWebError as error:
-        if str(error) != 'IMAGE_WEB_LOGIN_REQUIRED':
+        if (str(error) != 'IMAGE_WEB_LOGIN_REQUIRED'
+                and not (allow_account_switch and str(error) == 'IMAGE_WEB_AUTH_IDENTITY')):
             raise
     open_aside(settings, 'https://web.plaud.ai/')
     return {'opened': True, 'authenticated': False, 'browser': 'aside', 'dedicated_profile': False,
