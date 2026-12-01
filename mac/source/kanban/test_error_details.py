@@ -72,33 +72,39 @@ class ErrorDetailTest(unittest.TestCase):
             event = json.loads((Path(directory)/'events.jsonl').read_text())
             self.assertEqual('RuntimeError',event['causes'][0]['error_class'])
 
-    def test_inventory_error_reaches_private_log_and_terminal_report(self):
+    def test_inventory_auth_waits_and_resumes_or_pauses_without_failure(self):
         from plaud_obsidian import engine
         from plaud_obsidian.mcp_transport import unwrap
+        from plaud_obsidian import aside_login
+        attempts = []
         class Source:
+            def __init__(self, settings=None): self.fresh = settings is not None
             def __enter__(self): return self
             def __exit__(self, *args): pass
             def list_records(self):
+                attempts.append(self.fresh)
+                if self.fresh: return []
                 return unwrap({'isError':True, 'content':[{'type':'text', 'text':
                     'Failed to list files: Error: Not authenticated. Please login first.'}]}, 'list_files')
         class Translator:
             cache_identity = 'fixture'
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root/'vault').mkdir()
-            run = root/'run'
-            run.mkdir()
-            config = dict(state=str(root/'state'),vault=str(root/'vault'),output='notes')
-            with patch.object(job,'await_gate'):
-                report = job.worker(run, runtime=lambda:(engine,config,Source(),Translator()))
-            self.assertEqual('failed',report['outcome'])
-            self.assertEqual(2,report['failure_phase'])
-            self.assertEqual('PLAUD_AUTH_REQUIRED',report['errors'][0]['code'])
-            events = [json.loads(line) for line in (run/'events.jsonl').read_text().splitlines()]
-            event = next(event for event in events if event.get('component') == 'inventory')
-            self.assertEqual('list_files',event['causes'][0]['detail']['tool'])
-            saved = json.loads((run/'result.json').read_text())
-            self.assertEqual(report['errors'],saved['errors'])
+        for approved in (True, False):
+            with self.subTest(approved=approved), tempfile.TemporaryDirectory() as directory:
+                attempts.clear()
+                root = Path(directory)
+                (root/'vault').mkdir()
+                run = root/'run'
+                run.mkdir()
+                config = dict(state=str(root/'state'),vault=str(root/'vault'),output='notes')
+                with patch.object(job,'await_gate'), patch.object(aside_login,'assist_login',
+                        return_value=approved, create=True) as login:
+                    report = job.worker(run, runtime=lambda:(engine,config,Source(),Translator()))
+                self.assertEqual('success' if approved else 'auth_pending', report['outcome'])
+                login.assert_called_once_with(config, 'mcp')
+                self.assertEqual(attempts, [False, True] if approved else [False])
+                events = [json.loads(line) for line in (run/'events.jsonl').read_text().splitlines()]
+                self.assertTrue(any(event.get('auth_wait') == 'mcp' for event in events))
+                self.assertEqual([], report['failed'])
 
     def test_card_explains_authentication_and_aside_recovery(self):
         active = dict(started='fixture', directory='fixture', run=1, token='fixture')
@@ -111,6 +117,35 @@ class ErrorDetailTest(unittest.TestCase):
         self.assertIn('list_files', body)
         self.assertIn('Aside', body)
         self.assertIn('재로그인', body)
+
+    def test_web_auth_during_media_does_not_mark_the_record_failed(self):
+        from contextlib import nullcontext
+        from plaud_obsidian import engine
+        from plaud_obsidian.web_media import ImageWebError
+        class Source:
+            def list_records(self): return [{'id':'a'*32}]
+            def read_record(self, row):
+                return dict(id=row['id'],title='합성 자료',created_at='2026-01-01T00:00:00Z',
+                            artifacts=[dict(key='Summary-fixture',kind='Summary',text='한국어 요약')],pending=[])
+        class Translator:
+            cache_identity = 'fixture'
+            def translate(self, units): return []
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root/'vault').mkdir()
+            run = root/'run'
+            run.mkdir()
+            config = dict(state=str(root/'state'),vault=str(root/'vault'),output='notes')
+            def media(settings, record, data, source, report):
+                return source.read_summary_image(record['id'], 'fixture')
+            with (patch.object(job,'await_gate'), patch.object(engine,'summary_card_ids',return_value=['fixture']),
+                  patch.object(engine,'apply_summary_media',side_effect=media),
+                  patch('plaud_obsidian.web_media.WebMedia.read_summary_image',
+                        side_effect=ImageWebError('IMAGE_WEB_AUTH_INVALID')),
+                  patch('plaud_obsidian.aside_login.assist_login',return_value=False) as login):
+                report = job.worker(run,runtime=lambda:(engine,config,nullcontext(Source()),Translator()))
+            self.assertEqual(('auth_pending',3,[]),(report['outcome'],report['phase'],report['failed']))
+            login.assert_called_once_with(config,'web')
 
 
 if __name__ == '__main__':

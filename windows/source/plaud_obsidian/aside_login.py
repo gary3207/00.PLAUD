@@ -6,9 +6,12 @@ from pathlib import Path
 import re
 import shutil
 import subprocess
+import threading
+import time
+from urllib.parse import urlsplit
 
 
-def run_login(settings):
+def run_login(settings, *, open_browser=False):
     state = Path(settings['state'])
     dist = Path(settings['runtime'])/'node_modules/@plaud-ai/mcp/dist'
     package = json.loads((dist.parent/'package.json').read_text(encoding='utf-8'))
@@ -67,8 +70,60 @@ try {
   process.exitCode = 1;
 }
 '''
-    return subprocess.run([settings['node'], '--input-type=module', '-e', script],
-                          env=env, cwd=str(state), stderr=subprocess.DEVNULL, check=False).returncode
+    command = [settings['node'], '--input-type=module', '-e', script]
+    if not open_browser:
+        return subprocess.run(command, env=env, cwd=str(state), stderr=subprocess.DEVNULL, check=False).returncode
+    from .web_media import open_aside
+    with subprocess.Popen(command, env=env, cwd=str(state), stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as process:
+        timer = threading.Timer(630, process.kill)
+        timer.daemon = True
+        timer.start()
+        opened = authenticated = False
+        try:
+            assert process.stdout is not None
+            while line := process.stdout.readline(16385):
+                if len(line) > 16384:
+                    return 1
+                event = json.loads(line)
+                if event.get('status') == 'awaiting_user' and not opened:
+                    url = event['authorization_url']
+                    parts = urlsplit(url)
+                    if (parts.scheme, parts.netloc) != ('https', 'web.plaud.ai') or any(ord(c) < 33 for c in url):
+                        return 1
+                    open_aside(settings, url)
+                    opened = True
+                elif event.get('status') == 'authenticated':
+                    authenticated = True
+            return 0 if process.wait() == 0 and authenticated else 1
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+
+
+class AuthPending(RuntimeError):
+    """The user has not completed assisted login; not an Import failure."""
+
+
+def assist_login(settings, kind):
+    if kind == 'mcp':
+        return run_login(settings, open_browser=True) == 0
+    if kind != 'web':
+        raise ValueError('INVALID_AUTH_KIND')
+    from .web_media import ImageWebError, open_login
+    from .workspace_login import bootstrap_web_auth
+    if open_login(settings).get('authenticated') is True:
+        return True
+    deadline = time.monotonic() + 600
+    while time.monotonic() + 10 < deadline:
+        time.sleep(10)
+        try:
+            return bootstrap_web_auth(settings).get('authenticated') is True
+        except ImageWebError as exc:
+            if str(exc) != 'IMAGE_WEB_LOGIN_REQUIRED':
+                raise
+    return False
 
 
 def main():

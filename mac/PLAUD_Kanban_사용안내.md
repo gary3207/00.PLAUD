@@ -68,13 +68,13 @@ hermes plaud-kanban status --board default
 
 인식 가능한 MCP 오류는 코드·도구명·안전한 설명·확인된 HTTP 상태를 실행별 `events.jsonl`, `result.json`, `summary.json` 및 카드 Description에 남깁니다. 인증 필요는 `PLAUD_AUTH_REQUIRED`, 호출 제한은 `PLAUD_RATE_LIMITED`, 네트워크 실패는 `PLAUD_NETWORK_ERROR`로 구분합니다. 알려지지 않은 오류는 원문·토큰 노출 방지를 위해 일반 코드로 유지합니다. 과거 실행 로그는 소급해서 바꾸지 않습니다.
 
-인증이 필요하면 Hermes에 PLAUD 재로그인을 요청하세요. Agent는 `hermes plaud login --aside`를 백그라운드로 실행하고 출력된 공식 OAuth URL을 Aside 브라우저에 엽니다. 사용자가 직접 로그인·승인하면 기존 공식 SDK가 PKCE와 localhost:8199 callback으로 인증을 저장합니다. 대기는 10분이며, Agent는 인증 결과와 최소 목록 조회를 확인합니다. 로그인 중 비밀번호·인증코드를 채팅에 보내지 마세요. 실패한 Import나 새 대기 카드는 자동 재실행하지 않습니다.
+Kanban에서 수동으로 시작한 Job에 PLAUD 인증이 필요하면 외부 Aside에서 인증창을 열고 카드에 `인증 대기`를 표시합니다. 같은 PLAUD 계정으로 직접 로그인·승인하면 해당 목록·원문·이미지 조회를 다시 확인하고 같은 카드에서 이어갑니다. 웹 폴더와 Summary 표지는 기본 MCP 로그인과 별도여서 두 번째 창이 열릴 수 있습니다. 인증별로 약 10분 동안 기다리며, 완료하지 않거나 창을 열 수 없으면 업무 실패 대신 Blocked의 `[인증 보류]`로 남깁니다. 다시 시도하려면 새 Scheduled 대기 카드를 Ready로 옮기세요. 비밀번호·인증코드는 채팅에 보내지 마세요.
 
-Aside 연결은 고정된 공식 MCP 0.3.14 SDK를 재사용합니다. 다른 버전의 내부 구조는 임의로 추정하지 않고 실패 처리하며 검토 후 지원합니다. 공식 문서의 `list_files` 검색·날짜 필터는 선택적 기능이므로 전체 Import에는 추가하지 않습니다.
+Aside OAuth 연결은 고정된 공식 MCP 0.3.14 SDK를 재사용합니다. 다른 버전의 내부 구조는 임의로 추정하지 않습니다. `hermes plaud login --aside`는 필요할 때 수동 인증에도 사용할 수 있습니다.
 
 ### Summary 원본 표지 인증
 
-Summary 표지를 함께 가져오려면 공식 MCP 로그인과 별도로 `hermes plaud image-login`을 한 번 실행합니다. 동일한 PLAUD 계정·workspace로 로그인된 **외부 Aside 브라우저**를 사용하며 Hermes 내부 preview나 기본 Edge로 대체하지 않습니다. 이후 일반 Job의 이미지 URL 조회·다운로드·토큰 갱신은 직접 API로 처리하고 브라우저를 자동 실행하지 않습니다.
+웹 인증은 공식 MCP와 같은 계정·workspace를 사용하는 외부 Aside에서 진행합니다. 인증이 유효할 때 이미지 URL 조회·다운로드·토큰 갱신은 브라우저 없이 직접 API로 처리합니다.
 
 원본은 출력 폴더 아래 `_attachments/YYYY/MM/<녹음-ID>/`에 저장하고 Summary에 로컬 임베드합니다. 기존 노트의 이미지만 보완하려면 `hermes plaud images`를 사용합니다. 이 명령은 전체 Import나 재번역이 아닙니다. 이미지 인증 만료·계정 불일치 시 안내에 따라 `hermes plaud image-login`으로 재인증하고, 실패한 Job이나 대기 카드는 자동 재실행하지 않습니다. 인증정보는 Vault 밖에 로그인 Keychain의 키로 AES-GCM 암호화해 저장하며 Git으로 복구하지 않습니다. Keychain이 잠겨 있으면(SSH 원격 세션 등) 평문 저장 없이 중단합니다.
 

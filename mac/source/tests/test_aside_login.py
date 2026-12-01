@@ -31,6 +31,14 @@ class AsideLoginTest(unittest.TestCase):
                 return result
             with patch.object(aside_login.subprocess,'run',side_effect=capture):
                 self.assertEqual(0, aside_login.run_login(dict(state=str(state),runtime=str(runtime),node=node)))
+            with patch('plaud_obsidian.web_media.open_aside') as opener:
+                config = dict(state=str(state),runtime=str(runtime),node=node)
+                self.assertTrue(aside_login.assist_login(config, 'mcp'))
+                opener.assert_called_once_with(config, 'https://web.plaud.ai/platform/oauth?fixture=1')
+                (dist/'client.js').write_text((dist/'client.js').read_text().replace('web.plaud.ai', 'example.invalid'))
+                opener.reset_mock()
+                self.assertFalse(aside_login.assist_login(config, 'mcp'))
+                opener.assert_not_called()
             events = [json.loads(line) for line in completed[0].stdout.decode().splitlines()]
             self.assertEqual(['awaiting_user','authenticated'], [event['status'] for event in events])
             self.assertNotIn('private-fixture',completed[0].stdout.decode())
@@ -57,6 +65,25 @@ class AsideLoginTest(unittest.TestCase):
             self.assertIn('runOAuthCallback', args[0][-1])
             self.assertNotIn('open(url)', args[0][-1])
             self.assertIn('authorization_url', args[0][-1])
+
+    def test_web_waits_for_one_window_and_rechecks_without_opening_another(self):
+        from plaud_obsidian import aside_login
+        from plaud_obsidian.web_media import ImageWebError
+        with (patch('plaud_obsidian.web_media.open_login', return_value={'authenticated': False}) as opened,
+              patch('plaud_obsidian.workspace_login.bootstrap_web_auth', side_effect=[
+                  ImageWebError('IMAGE_WEB_LOGIN_REQUIRED'), {'authenticated': True}]) as verify,
+              patch.object(aside_login.time, 'sleep')):
+            self.assertTrue(aside_login.assist_login({}, 'web'))
+            opened.assert_called_once_with({})
+            self.assertEqual(verify.call_count, 2)
+
+    def test_web_stops_polling_when_window_expires(self):
+        from plaud_obsidian import aside_login
+        with (patch('plaud_obsidian.web_media.open_login', return_value={'authenticated': False}),
+              patch('plaud_obsidian.workspace_login.bootstrap_web_auth') as verify,
+              patch.object(aside_login.time, 'monotonic', side_effect=[0, 601])):
+            self.assertFalse(aside_login.assist_login({}, 'web'))
+            verify.assert_not_called()
 
 
 if __name__ == '__main__':
