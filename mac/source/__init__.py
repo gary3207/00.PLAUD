@@ -26,10 +26,13 @@ def parser(existing=None):
     configure = commands.add_parser('configure', add_help=False)
     configure.add_argument('--vault', required=True)
     configure.add_argument('--output', required=True)
-    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders', 'local-sync', 'speakers'):
+    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders', 'local-sync', 'speakers', 'local-config'):
         command = commands.add_parser(name, add_help=False)
         if name == 'local-sync':
             command.add_argument('--limit', type=int)
+        if name == 'local-config':
+            command.add_argument('--set', nargs='+', dest='destinations', metavar='FOLDER=VAULT_PATH',
+                                 help='PLAUD folder name = existing Obsidian vault directory (e.g. Oracle=/path/to/vault)')
         if name == 'speakers':
             command.add_argument('--set', nargs='+', dest='set_names', metavar='NOTE S1=NAME',
                                  help='Transcript note path followed by S1=이름 pairs')
@@ -98,6 +101,17 @@ def execute(ctx, args):
             return json.dumps(open_login(config))
         if args.action == 'images':
             return json.dumps(sync_existing_media(config), ensure_ascii=False)
+        if args.action == 'local-config':
+            local = dict(config.get('local') or {})
+            dests = dict(local.get('destinations') or {})
+            for pair in args.destinations or []:
+                name, _, path = pair.partition('=')
+                if not name or not Path(path).is_absolute() or not Path(path).is_dir():
+                    return json.dumps({'success': False, 'error': 'LOCAL_DESTINATION_INVALID', 'item': name})
+                dests[name] = str(Path(path).resolve())
+            if args.destinations:
+                ctx.set_config('local', {**local, 'destinations': dests})
+            return json.dumps({'destinations': dests}, ensure_ascii=False)
         if args.action == 'speakers':
             from plaud_obsidian.local_pipeline import local_settings, sync_all_names
             from plaud_obsidian.engine import atomic_write
@@ -140,6 +154,6 @@ def register(ctx):
         except Exception as exc:
             return json.dumps({'success': False, 'error': safe_error(exc)})
     ctx.register_command('plaud', command, description='수동 PLAUD 원문·전체 한국어 번역 Import',
-                         args_hint='configure|status|login|sync|image-login|images|folders|local-sync|speakers', argument_mode='text')
+                         args_hint='configure|status|login|sync|image-login|images|folders|local-sync|speakers|local-config', argument_mode='text')
     ctx.register_cli_command('plaud', 'Manual PLAUD to Obsidian import', parser,
                              lambda args: print(execute(ctx, args)))
