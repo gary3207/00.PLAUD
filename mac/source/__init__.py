@@ -26,8 +26,13 @@ def parser(existing=None):
     configure = commands.add_parser('configure', add_help=False)
     configure.add_argument('--vault', required=True)
     configure.add_argument('--output', required=True)
-    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders'):
+    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders', 'local-sync', 'speakers'):
         command = commands.add_parser(name, add_help=False)
+        if name == 'local-sync':
+            command.add_argument('--limit', type=int)
+        if name == 'speakers':
+            command.add_argument('--set', nargs='+', dest='set_names', metavar='NOTE S1=NAME',
+                                 help='Transcript note path followed by S1=이름 pairs')
         if name == 'folders':
             command.add_argument('--set', nargs='+', dest='set_folders', metavar='FOLDER')
             command.add_argument('--clear', action='store_true')
@@ -43,6 +48,7 @@ def settings(ctx):
     return {'vault': ctx.get_config('vault', ''), 'output': ctx.get_config('output', ''),
             'aside_profile': ctx.get_config('aside_profile', ''),
             'folders': ctx.get_config('folders', []),
+            'local': ctx.get_config('local', {}),
             'state': str(state), 'runtime': str(state / 'runtime'),
             'node': find_node() or 'missing-node'}
 
@@ -92,6 +98,25 @@ def execute(ctx, args):
             return json.dumps(open_login(config))
         if args.action == 'images':
             return json.dumps(sync_existing_media(config), ensure_ascii=False)
+        if args.action == 'speakers':
+            from plaud_obsidian.local_pipeline import local_settings, sync_all_names
+            from plaud_obsidian.engine import atomic_write
+            from plaud_obsidian import speakers as names
+            local, dests = local_settings(config)
+            if args.set_names:
+                note = Path(args.set_names[0])
+                text = note.read_text(encoding='utf-8')
+                for pair in args.set_names[1:]:
+                    speaker_id, _, name = pair.partition('=')
+                    text = names.set_name(text, speaker_id, name)
+                atomic_write(note, text.encode('utf-8'))
+            outputs = [(vault / local['output']) for vault in dests.values() if (vault / local['output']).is_dir()]
+            return json.dumps({'notes_updated': sync_all_names(outputs)})
+        if args.action == 'local-sync':
+            from plaud_obsidian.local_pipeline import local_settings, local_sync
+            config['folders'] = list(local_settings(config)[1])
+            with NativePlaud(config) as source:
+                return json.dumps(local_sync(config, source, limit=args.limit), ensure_ascii=False)
         with NativePlaud(config) as source:
             if args.action == 'login':
                 return json.dumps(source.login())
@@ -115,6 +140,6 @@ def register(ctx):
         except Exception as exc:
             return json.dumps({'success': False, 'error': safe_error(exc)})
     ctx.register_command('plaud', command, description='수동 PLAUD 원문·전체 한국어 번역 Import',
-                         args_hint='configure|status|login|sync|image-login|images|folders', argument_mode='text')
+                         args_hint='configure|status|login|sync|image-login|images|folders|local-sync|speakers', argument_mode='text')
     ctx.register_cli_command('plaud', 'Manual PLAUD to Obsidian import', parser,
                              lambda args: print(execute(ctx, args)))

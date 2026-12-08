@@ -1,0 +1,148 @@
+"""Local pipeline: synthetic recordings only; no PLAUD account, network, model or Keychain."""
+import tempfile
+import unittest
+from pathlib import Path
+
+from plaud_obsidian import local_pipeline as lp, local_stt, speakers
+
+RID1, RID2, RID3 = 'f_' + '1' * 32, 'f_' + '2' * 32, 'f_' + '3' * 32
+
+
+class FakeSource:
+    def __init__(self, records):
+        self.records = records
+
+    def list_records(self):
+        return self.records
+
+
+def record(rid, folder, title='10-29 회의', duration=1000):
+    return {'id': rid, 'title': title, 'start_at': '2026-10-29T05:01:37', 'created_at': '2026-10-29T05:01:37',
+            'duration': duration, 'folder': folder}
+
+
+class SttParsing(unittest.TestCase):
+    def test_parse_and_merge(self):
+        out = 'segments: 1\nwords: 4\n  [   0.00 ->    0.50] 안녕\n  [   0.60 ->    1.00] 하세요\n  [   6.00 ->    6.50] 네\n  [  30.00 ->   30.50] 끝\n  realtime: 1x\n'
+        words = local_stt.parse_words(out)
+        self.assertEqual([w['text'] for w in words], ['안녕', '하세요', '네', '끝'])
+        diar = 'speaker segments: 3\n  [   0.00 ->   20.00] S2\n  [  20.50 ->   40.00] S3\n  [   5.00 ->    6.00] S9\n'
+        segments = local_stt.parse_segments(diar)
+        self.assertEqual(len(segments), 3)
+        turns = local_stt.build_turns(words, segments)
+        # S9 has 1 s of speech: dropped as spurious, so "네" stays with S1; a >3 s pause starts a new turn; ids by first appearance
+        self.assertEqual([(t['speaker'], t['text']) for t in turns], [('S1', '안녕 하세요'), ('S1', '네'), ('S2', '끝')])
+
+    def test_no_words_no_turns(self):
+        self.assertEqual(local_stt.build_turns([], []), [])
+
+
+class SpeakerNames(unittest.TestCase):
+    def notes(self):
+        turns = [{'speaker': 'S1', 'start': 1, 'end': 3, 'text': '시작합니다'}, {'speaker': 'S2', 'start': 5, 'end': 8, 'text': '네'},
+                 {'speaker': 'S1', 'start': 40, 'end': 50, 'text': '다음 안건'}]
+        transcript = lp.render_transcript(record(RID1, 'Oracle'), turns, 'h')
+        summary = lp.render_summary(record(RID1, 'Oracle'), '## 할 일\n- 화자2가 공유 @화자2\n- 화자1은 확인 (화자10 아님)', 'h')
+        return transcript, summary
+
+    def test_one_place_rename_updates_transcript_and_summary(self):
+        t, s = self.notes()
+        t = speakers.set_name(t, 'S2', '홍길동')
+        t2, s2, changed = speakers.sync_names(t, s)
+        self.assertTrue(changed)
+        self.assertIn('· 홍길동 <!--S2-->', t2)
+        self.assertEqual(t2.count('· 화자1 <!--S1-->'), 2)
+        self.assertIn('홍길동가 공유 @홍길동', s2)
+        self.assertIn('화자1은 확인 (화자10 아님)', s2)
+        self.assertEqual(speakers.sync_names(t2, s2)[2], False)  # idempotent
+
+    def test_hand_edited_line_survives_a_later_rename(self):
+        t, s = self.notes()
+        t = t.replace('### 00:00:40 - 00:00:50 · 화자1', '### 00:00:40 - 00:00:50 · 김철수')  # only this line is corrected by hand
+        t = speakers.set_name(t, 'S1', '이영희')
+        t2, _, _ = speakers.sync_names(t, s)
+        self.assertIn('00:00:01 - 00:00:03 · 이영희 <!--S1-->', t2)
+        self.assertIn('00:00:40 - 00:00:50 · 김철수 <!--S1-->', t2)
+
+    def test_swap_names_in_one_pass(self):
+        t, s = self.notes()
+        t = speakers.set_name(speakers.set_name(t, 'S1', '화자2'), 'S2', '화자1')
+        t2, s2, _ = speakers.sync_names(t, s)
+        self.assertIn('· 화자2 <!--S1-->', t2)
+        self.assertIn('· 화자1 <!--S2-->', t2)
+        self.assertIn('화자1가 공유 @화자1', s2)
+
+    def test_obsidian_rewritten_frontmatter_is_still_read(self):
+        t, s = self.notes()
+        t = t.replace('speaker_S2: "화자2"', "speaker_S2: '박민수'").replace('plaud_record_id: "%s"' % RID1, 'plaud_record_id: %s' % RID1)
+        meta, _ = speakers.parse_front(t)
+        self.assertEqual(meta['plaud_record_id'], RID1)
+        self.assertIn('· 박민수 <!--S2-->', speakers.sync_names(t, s)[0])
+
+
+class IncrementalSync(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(self.tmp.name)
+        self.personal, self.oracle = base / 'Personal_Notes', base / 'Oracle_Notes'
+        self.personal.mkdir()
+        self.oracle.mkdir()
+        (base / 'state').mkdir()
+        self.settings = {'state': str(base / 'state'), 'vault': str(self.oracle), 'output': 'x',
+                         'local': {'destinations': {'Personal': str(self.personal), 'Oracle': str(self.oracle)}}}
+        self.stt_calls = []
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def stt(self, rec, work):
+        self.stt_calls.append(rec['id'])
+        return [{'speaker': 'S1', 'start': 0, 'end': 5, 'text': '안녕하세요'}, {'speaker': 'S2', 'start': 6, 'end': 9, 'text': '네'}]
+
+    def run_sync(self, records, summarizer=lambda text: '## 한 줄 요약\n요약'):
+        return lp.local_sync(self.settings, FakeSource(records), stt=self.stt, summarizer=summarizer)
+
+    def test_routing_layout_and_incremental_skip(self):
+        records = [record(RID1, 'Personal'), record(RID2, 'Oracle'), record(RID3, 'Other')]
+        first = self.run_sync(records)
+        self.assertEqual((first['processed'], first['skipped'], first['unmapped']), (2, 0, 1))
+        self.assertEqual(sorted(p.name for p in (self.oracle / 'Meeting Minutes/2026/10').glob('*.md')),
+                         ['2026-10-29 05-01-37 - 10-29 회의 - Summary.md', '2026-10-29 05-01-37 - 10-29 회의 - Transcript.md'])
+        self.assertTrue(list((self.personal / 'Meeting Minutes/2026/10').glob('*Transcript.md')))
+        second = self.run_sync(records)
+        self.assertEqual((second['processed'], second['skipped']), (0, 2))
+        self.assertEqual(self.stt_calls, [RID1, RID2])  # nothing re-transcribed
+
+    def test_new_recording_only_is_processed(self):
+        self.run_sync([record(RID1, 'Oracle')])
+        report = self.run_sync([record(RID1, 'Oracle'), record(RID2, 'Oracle', title='11-02 회의')])
+        self.assertEqual((report['processed'], report['skipped']), (1, 1))
+        self.assertEqual(self.stt_calls, [RID1, RID2])
+
+    def test_summary_failure_keeps_transcript_and_retries_without_stt(self):
+        def down(text):
+            raise RuntimeError('LOCAL_LLM_UNAVAILABLE')
+        first = self.run_sync([record(RID1, 'Oracle')], summarizer=down)
+        self.assertEqual(first['summary_pending'][0]['error'], 'LOCAL_LLM_UNAVAILABLE')
+        self.assertFalse(list(self.oracle.rglob('*Summary.md')))
+        second = self.run_sync([record(RID1, 'Oracle')])
+        self.assertEqual(second['processed'], 1)
+        self.assertTrue(list(self.oracle.rglob('*Summary.md')))
+        self.assertEqual(self.stt_calls, [RID1])
+
+    def test_rename_applies_on_next_sync_without_reprocessing(self):
+        self.run_sync([record(RID1, 'Oracle')])
+        note = next(self.oracle.rglob('*Transcript.md'))
+        note.write_text(speakers.set_name(note.read_text(encoding='utf-8'), 'S1', '손주환'), encoding='utf-8')
+        report = self.run_sync([record(RID1, 'Oracle')])
+        self.assertEqual(report['speaker_notes_updated'], 1)
+        self.assertIn('· 손주환 <!--S1-->', note.read_text(encoding='utf-8'))
+        self.assertEqual(self.stt_calls, [RID1])
+
+    def test_destinations_required(self):
+        with self.assertRaises(RuntimeError):
+            lp.local_sync({'state': '/x', 'local': {}}, FakeSource([]))
+
+
+if __name__ == '__main__':
+    unittest.main()
