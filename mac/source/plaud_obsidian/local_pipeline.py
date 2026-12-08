@@ -58,7 +58,7 @@ def clock(seconds):
     return f'{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}'
 
 
-def render_transcript(record, turns, source_hash):
+def render_transcript(record, turns, source_hash, warnings=()):
     ids = list(dict.fromkeys(t['speaker'] for t in turns))
     names = {i: f'화자{n}' for n, i in enumerate(ids, 1)}
     meta = {'plaud_plugin': 'hermes-plaud', 'plaud_record_id': record['id'], 'plaud_artifact_key': 'Transcript',
@@ -70,6 +70,8 @@ def render_transcript(record, turns, source_hash):
               '> 자동 전사(Cohere Transcribe 2)와 자동 화자 분리(Nemotron-3-Diarization) 결과이며 교정하지 않았습니다. '
               '위 속성의 `speaker_S1` 같은 값을 고치면 화자 이름이 전체에 적용되고, 줄의 이름만 고치면 그 줄만 바뀝니다. '
               '같은 사람이 여러 화자로 나뉘었다면 그 화자들에 같은 이름을 넣으세요. 반영은 `hermes plaud speakers` 또는 다음 `local-sync` 때 이루어집니다.']
+    if warnings:
+        blocks.append('> [!warning] 일부 구간 누락 가능: STT가 ' + '; '.join(warnings) + ' 반복·잡음 구간의 단어가 빠졌을 수 있으니 원본 오디오로 확인하세요.')
     for t in turns:
         blocks.append(f'### {clock(t["start"])} - {clock(t["end"])} · {names[t["speaker"]]} <!--{t["speaker"]}-->\n\n{t["text"]}')
     if not turns:
@@ -175,8 +177,8 @@ def default_stt(local, source, record, work):
     mp3, wav = Path(work) / 'audio.mp3', Path(work) / 'audio.wav'
     download(file.get('presigned_url'), mp3)
     local_stt.to_wav(local['ffmpeg'], mp3, wav)
-    words = local_stt.transcribe(local['transcribe_cli'], local['stt_model'], wav, style=local['stt_style'])
-    return local_stt.build_turns(words, local_stt.diarize(local['transcribe_cli'], local['diar_model'], wav))
+    words, warnings = local_stt.transcribe(local['transcribe_cli'], local['stt_model'], wav, style=local['stt_style'])
+    return local_stt.build_turns(words, local_stt.diarize(local['transcribe_cli'], local['diar_model'], wav)), warnings
 
 
 def sync_all_names(outputs):
@@ -241,9 +243,9 @@ def local_sync(settings, source, *, limit=None, stt=None, summarizer=None):
                     t_path = t_items[0][0]
                 else:
                     with tempfile.TemporaryDirectory(dir=work_root) as work:
-                        turns = stt(record, work)
+                        turns, warnings = stt(record, work)
                     t_path = t_items[0][0] if t_items else readable_target(output, target, 'Transcript')
-                    atomic_write(t_path, render_transcript(record, turns, source_hash).encode('utf-8'))
+                    atomic_write(t_path, render_transcript(record, turns, source_hash, warnings).encode('utf-8'))
                 transcript = transcript_for_llm(t_path.read_text(encoding='utf-8'))
                 if transcript:
                     try:

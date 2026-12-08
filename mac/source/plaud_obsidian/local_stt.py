@@ -8,13 +8,14 @@ GAP = 3.0  # same speaker pauses longer than this start a new turn
 MIN_SPEAKER = 5.0  # seconds; diarizers emit spurious speakers with a few seconds of speech
 
 
-def run(cmd, timeout=3600):
+def run(cmd, timeout=3600, partial_ok=False):
+    """stdout of the CLI. partial_ok: a nonzero exit still returns stdout (the caller decides if it is usable)."""
     try:
         result = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, encoding='utf-8',
                                 timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         raise RuntimeError('LOCAL_STT_UNAVAILABLE') from None
-    if result.returncode:
+    if result.returncode and not partial_ok:
         raise RuntimeError('LOCAL_STT_FAILED')
     return result.stdout
 
@@ -48,8 +49,14 @@ def parse_segments(text):
 
 
 def transcribe(cli, model, wav, language='ko', style='verbatim'):
-    out = run([cli, '-q', '-m', model, '-l', language, '--timestamps', 'word', '--style', style, wav])
-    return parse_words(out)
+    """-> (words, warnings). The model loops on some noisy 35 s chunks and exits nonzero with 'output truncated'
+    or 'word alignment ... failed' while still printing every other word: keep those words and report the gap."""
+    out = run([cli, '-q', '-m', model, '-l', language, '--timestamps', 'word', '--style', style, wav], partial_ok=True)
+    words = parse_words(out)
+    if not words and 'words: 0' not in out:
+        raise RuntimeError('LOCAL_STT_FAILED')
+    warnings = [line.split(':', 1)[1].strip() for line in out.splitlines() if line.startswith('run:') and 'ok' not in line]
+    return words, warnings
 
 
 def diarize(cli, model, wav):

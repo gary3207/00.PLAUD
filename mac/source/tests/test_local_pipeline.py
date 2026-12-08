@@ -1,6 +1,7 @@
 """Local pipeline: synthetic recordings only; no PLAUD account, network, model or Keychain."""
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from plaud_obsidian import local_pipeline as lp, local_stt, speakers
@@ -32,6 +33,15 @@ class SttParsing(unittest.TestCase):
         turns = local_stt.build_turns(words, segments)
         # S9 has 1 s of speech: dropped as spurious, so "네" stays with S1; a >3 s pause starts a new turn; ids by first appearance
         self.assertEqual([(t['speaker'], t['text']) for t in turns], [('S1', '안녕 하세요'), ('S1', '네'), ('S2', '끝')])
+
+    def test_nonzero_exit_with_words_is_kept_and_reported(self):
+        out = 'run: output truncated: decode hit the cap\nsegments: 1\nwords: 1\n  [   0.00 ->    0.50] 안녕\n'
+        with unittest.mock.patch.object(local_stt, 'run', return_value=out):
+            words, warnings = local_stt.transcribe('cli', 'm', 'w')
+        self.assertEqual((len(words), warnings), (1, ['output truncated: decode hit the cap']))
+        with unittest.mock.patch.object(local_stt, 'run', return_value='run: failed\n'):
+            with self.assertRaises(RuntimeError):
+                local_stt.transcribe('cli', 'm', 'w')
 
     def test_no_words_no_turns(self):
         self.assertEqual(local_stt.build_turns([], []), [])
@@ -91,13 +101,14 @@ class IncrementalSync(unittest.TestCase):
         self.settings = {'state': str(base / 'state'), 'vault': str(self.oracle), 'output': 'x',
                          'local': {'destinations': {'Personal': str(self.personal), 'Oracle': str(self.oracle)}}}
         self.stt_calls = []
+        self.warnings = []
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def stt(self, rec, work):
         self.stt_calls.append(rec['id'])
-        return [{'speaker': 'S1', 'start': 0, 'end': 5, 'text': '안녕하세요'}, {'speaker': 'S2', 'start': 6, 'end': 9, 'text': '네'}]
+        return [{'speaker': 'S1', 'start': 0, 'end': 5, 'text': '안녕하세요'}, {'speaker': 'S2', 'start': 6, 'end': 9, 'text': '네'}], self.warnings
 
     def run_sync(self, records, summarizer=lambda text: '## 한 줄 요약\n요약'):
         return lp.local_sync(self.settings, FakeSource(records), stt=self.stt, summarizer=summarizer)
@@ -138,6 +149,11 @@ class IncrementalSync(unittest.TestCase):
         self.assertEqual(report['speaker_notes_updated'], 1)
         self.assertIn('· 손주환 <!--S1-->', note.read_text(encoding='utf-8'))
         self.assertEqual(self.stt_calls, [RID1])
+
+    def test_truncated_stt_keeps_transcript_with_warning(self):
+        self.warnings = ['output truncated: decode hit the context/generation cap before end-of-stream']
+        self.assertEqual(self.run_sync([record(RID1, 'Oracle')])['failed'], [])
+        self.assertIn('일부 구간 누락 가능', next(self.oracle.rglob('*Transcript.md')).read_text(encoding='utf-8'))
 
     def test_destinations_required(self):
         with self.assertRaises(RuntimeError):
