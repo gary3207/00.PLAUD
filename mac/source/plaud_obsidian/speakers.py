@@ -111,6 +111,28 @@ def add_play_links(body, audio_name):
     return HEAD.sub(head, body)
 
 
+TRANSLATION = re.compile(r'\n\n> \*\*\[한글 번역\]\*\*[^\n]*')
+TURN_TEXT = re.compile(r'^(### [^\n]*\n\n)([^\n]+)$(?!\n\n> \*\*\[한글 번역\])', re.M)
+
+
+def is_english(text):
+    ascii_letters = len(re.findall(r'[A-Za-z]', text))
+    return ascii_letters >= 12 and ascii_letters * 2 >= len(re.findall(r'[A-Za-z가-힣]', text))
+
+
+def add_translations(body, translate):
+    """Insert a Korean line below each English turn text. translate(text) -> Korean. Idempotent."""
+    out, last = [], 0
+    for m in TURN_TEXT.finditer(body):
+        if not is_english(m[2]):
+            continue
+        out.append(body[last:m.end()])
+        out.append(f'\n\n> **[한글 번역]** {translate(m[2].strip()).replace(chr(10), " ")}')
+        last = m.end()
+    out.append(body[last:])
+    return ''.join(out)
+
+
 TIME = re.compile(r'(?<![\d:\[])(\d{1,2}:\d{2}(?::\d{2})?)(?![\d:\]])(?! ?\[\[)')
 
 

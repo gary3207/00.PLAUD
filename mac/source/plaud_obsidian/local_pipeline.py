@@ -83,8 +83,20 @@ def transcript_for_llm(note):
     _, body = speakers.parse_front(note)
     lines = []
     for m in re.finditer(r'^### (\d\d:\d\d:\d\d) - \d\d:\d\d:\d\d · (.+?)(?: <!--S\d+-->)?(?: \[\[[^\]\n]+\|▶\]\])?\n\n(.*?)(?=\n\n### |\n<!-- speakers-applied|\Z)', body, re.M | re.S):
-        lines.append(f'[{m[1]}] {m[2]}: {m[3].strip()}')
+        lines.append(f'[{m[1]}] {m[2]}: {speakers.TRANSLATION.sub("", m[3]).strip()}')
     return '\n'.join(lines)
+
+
+TRANSLATE_SYSTEM = ('다음은 한국어 회의 녹음 전사문 중 영어 발화입니다. 자연스러운 한국어로 번역하세요. '
+                    '고유명사·제품명·약어(예: DRCC, OCI, Exadata)는 원문 그대로 쓰고, 번역문만 출력하세요.')
+
+
+def translate_transcript(path, url):
+    """Insert a Korean line below each English turn of a Transcript note. Idempotent."""
+    meta, body = speakers.parse_front(path.read_text(encoding='utf-8'))
+    new_body = speakers.add_translations(body, lambda text: chat(url, TRANSLATE_SYSTEM, text))
+    if new_body != body:
+        atomic_write(path, speakers.dump_front(meta, new_body).encode('utf-8'))
 
 
 def chat(url, system, user, max_tokens=24000):
@@ -275,7 +287,14 @@ def local_sync(settings, source, *, limit=None, stt=None, summarizer=None):
         output, state = paths(dict(settings, vault=str(vault), output=local['output']))
         output.mkdir(parents=True, exist_ok=True)
         outputs[name] = output
-    report = {'processed': 0, 'skipped': 0, 'summary_pending': [], 'failed': [], 'unmapped': 0, 'speaker_notes_updated': 0}
+    report = {'processed': 0, 'skipped': 0, 'summary_pending': [], 'failed': [], 'unmapped': 0, 'speaker_notes_updated': 0,
+              'translation_pending': []}
+
+    def translate(path, rid):  # a translation failure must not block the summary; the next run retries it
+        try:
+            translate_transcript(path, local['llm_url'])
+        except RuntimeError:
+            report['translation_pending'].append(rid)
     with writer_lock(state):
         report['speaker_notes_updated'] = sync_all_names(outputs.values())
         indexes = {output: index_notes(output) for output in outputs.values()}
@@ -297,6 +316,7 @@ def local_sync(settings, source, *, limit=None, stt=None, summarizer=None):
             fresh = bool(t_items) and t_items[0][1].get('plaud_source_sha256') == source_hash
             if fresh and s_items and s_items[0][1].get('plaud_source_sha256') == source_hash:
                 report['skipped'] += 1
+                translate(t_items[0][0], rid)
                 continue
             if limit is not None and report['processed'] >= limit:
                 break
@@ -309,6 +329,7 @@ def local_sync(settings, source, *, limit=None, stt=None, summarizer=None):
                         turns, warnings = stt(record, work)
                     t_path = t_items[0][0] if t_items else readable_target(output, target, 'Transcript')
                     atomic_write(t_path, render_transcript(record, turns, source_hash, warnings).encode('utf-8'))
+                translate(t_path, rid)
                 transcript = transcript_for_llm(t_path.read_text(encoding='utf-8'))
                 if transcript:
                     try:
