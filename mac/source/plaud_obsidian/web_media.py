@@ -242,24 +242,29 @@ class WebMedia:
             raise ImageWebError('IMAGE_WEB_FAILED') from None
 
 
-def open_login(settings):
+def open_login(settings, *, allow_account_switch=False):
     """Issue fresh API credentials; expose Aside if the user must sign in first."""
     WebMedia(settings)
     from .workspace_login import bootstrap_web_auth
     try:
         return bootstrap_web_auth(settings)
     except ImageWebError as error:
-        if str(error) != 'IMAGE_WEB_LOGIN_REQUIRED':
+        if (str(error) != 'IMAGE_WEB_LOGIN_REQUIRED'
+                and not (allow_account_switch and str(error) == 'IMAGE_WEB_AUTH_IDENTITY')):
             raise
+    open_aside(settings, 'https://web.plaud.ai/')
+    return {'opened': True, 'authenticated': False, 'browser': 'aside', 'dedicated_profile': False,
+            'retry_command': 'hermes plaud image-login'}
+
+
+def open_aside(settings, url):
     command = _aside_command(settings)
     try:
-        result = subprocess.run([*command, 'https://web.plaud.ai/'], capture_output=True,
-                                text=True, encoding='utf-8', timeout=30, stdin=subprocess.DEVNULL,
+        result = subprocess.run([*command, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                timeout=30, stdin=subprocess.DEVNULL,
                                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         if result.returncode:
             raise ImageWebError('IMAGE_WEB_FAILED')
-        return {'opened': True, 'authenticated': False, 'browser': 'aside', 'dedicated_profile': False,
-                'retry_command': 'hermes plaud image-login'}
     except subprocess.TimeoutExpired:
         raise ImageWebError('IMAGE_WEB_TIMEOUT') from None
     except ImageWebError:

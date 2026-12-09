@@ -435,6 +435,7 @@ def sync_existing_media(settings, *, media_source=None):
 
 
 def sync(settings, source, translator, progress=None, *, media_source=None):
+    from .aside_login import AuthPending
     output, state = paths(settings)
     report: dict[str, Any] = dict(records_scanned=0, artifacts_seen=0, created=0, updated=0,
                   unchanged=0, restored=0, renamed=0, pending=[], failed=[], targets=[])
@@ -507,6 +508,8 @@ def sync(settings, source, translator, progress=None, *, media_source=None):
                                     from .web_media import WebMedia
                                     media_source = resources.enter_context(WebMedia(settings))
                                 data = apply_summary_media(settings, record, data, media_source, report)
+                        except AuthPending:
+                            raise
                         except Exception as exc:
                             media_failure(report, rid, exc)
                             if not same:
@@ -540,6 +543,9 @@ def sync(settings, source, translator, progress=None, *, media_source=None):
                     target_index[(rid, artifact['key'])] = [target]
                     report["created" if existing is None else "updated"] += 1
                     report["targets"].append(str(target))
+            except AuthPending as exc:
+                exc.failures = tuple(report['failed'])
+                raise
             except Exception as exc:
                 failure = {"record_id": rid, "error": safe_error(exc)}
                 diagnostic = error_diagnostic(exc)

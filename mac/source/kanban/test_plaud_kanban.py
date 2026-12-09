@@ -122,6 +122,34 @@ class NativeBoardTest(unittest.TestCase):
         for _ in range(3): self.job.supervise('default', self.state, fixture_command=fixture)
         self.assertEqual(journal['waiting'], self.job.read(self.state/'journal.json')['waiting'])
 
+    def test_auth_pending_is_not_a_business_failure_and_creates_one_new_wait(self):
+        from hermes_cli import kanban_db as db
+        first = self.job.initialize('default', self.state)
+        journal = self.job.read(self.state/'journal.json')
+        directory = self.state/'runs'/('c'*32)
+        directory.mkdir(parents=True)
+        with self.job.connect_closing(board='default') as conn:
+            db.unblock_task(conn,first)
+            claimed = db.claim_task(conn,first)
+            assert claimed is not None
+            active = dict(task=first,run=claimed.current_run_id,token='c'*32,
+                          started=self.job.now(),directory=str(directory))
+            self.job.finish(conn,'default',self.state,journal,active,
+                            dict(outcome='auth_pending', auth_wait='web', phase=2, failed=[]))
+            card = db.get_task(conn,first)
+            assert card is not None and card.body is not None
+            self.assertEqual('blocked',card.status)
+            self.assertTrue(card.title.startswith('[인증 보류]'))
+            self.assertIn('인증 보류',card.body)
+            self.assertNotIn('오류 발생 단계',card.body)
+            waiting = db.get_task(conn,journal['waiting'])
+            assert waiting is not None
+            self.assertEqual('scheduled',waiting.status)
+            self.assertEqual(2,len(db.list_tasks(conn)))
+            report = self.job.read(directory/'summary.json')
+            self.assertEqual('auth_pending',report['outcome'])
+            self.assertNotIn('failure_phase',report)
+
     def test_success_stores_report_only_in_description_and_recovers_same_run(self):
         from hermes_cli import kanban_db as db
         first=self.job.initialize('default',self.state)

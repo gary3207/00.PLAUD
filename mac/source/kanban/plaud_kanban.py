@@ -170,7 +170,7 @@ def initialize(board='default', state=None):
             return ensure_wait(conn, board, state, journal)
 
 
-def run_import(engine, config, source, translator, transition, progress=None):
+def run_import(engine, config, source, translator, transition, progress=None, *, media_source=None):
     started = now()
     clock = time.monotonic()
     phases, expected = {}, set()
@@ -210,7 +210,8 @@ def run_import(engine, config, source, translator, transition, progress=None):
         cache_identity=translator.cache_identity
         def translate(self,units):
             with measured(1): return translator.translate(units)
-    report = engine.sync(config, Source(), Translation(), progress=progress or (lambda r: None))
+    report = engine.sync(config, Source(), Translation(), progress=progress or (lambda r: None),
+                         media_source=media_source)
     if 3 not in phases:
         phases[3] = dict(phase=3, started=None, ended=None, seconds=0, skipped=True)
     phase(4)
@@ -294,9 +295,17 @@ def active_card(conn, journal, active):
 def card_body(active, report):
     names = STAGES
     phase=report.get('phase',report.get('failure_phase',4))
-    outcome={'success':'정상 완료','failed':'실패','cancelled':'사용자 취소 / 실행 중단'}.get(report.get('outcome'),'실행 중')
+    outcome={'success':'정상 완료','failed':'실패','cancelled':'사용자 취소 / 실행 중단',
+             'auth_pending':'인증 보류'}.get(report.get('outcome'),'실행 중')
     lines = [f"**{outcome} · {phase}/4 단계: {names[phase]}**",
              f"시작: {display_time(active['started'])}"]
+    auth = {'mcp': 'PLAUD 계정', 'web': 'PLAUD 웹 폴더·이미지'}.get(report.get('auth_wait'))
+    if report.get('outcome') == 'auth_pending':
+        lines += [f'{auth or "PLAUD"} 인증을 완료하지 못했습니다. Aside와 계정을 확인한 뒤 새 대기 카드를 Ready로 옮기세요.']
+    elif auth and not report.get('ended'):
+        lines += [f'**{auth} 인증 대기** · Aside에서 로그인·승인하면 같은 카드에서 자동으로 계속합니다.']
+        if report.get('auth_wait') == 'web':
+            lines.append('Aside가 다른 PLAUD 계정에 연결돼 있다면 기본 PLAUD 로그인과 같은 계정으로 전환하세요.')
     if report.get('ended'):
         lines.append(f"종료: {display_time(report['ended'])} · 총 소요: {format_duration(report.get('seconds',0))}")
     failed_phase=report.get('failure_phase')
@@ -369,7 +378,7 @@ def normalize_report(active, report):
     current=report.get('phase',report.get('failure_phase',1))
     phases={p['phase']:dict(p) for p in report.get('phases',[])}
     if report['outcome']!='success':
-        report.setdefault('failure_phase',current)
+        if report['outcome'] != 'auth_pending': report.setdefault('failure_phase',current)
         if current in phases and report.get('phase_started_monotonic') is not None:
             phases[current].update(ended=ended,seconds=max(0,time.monotonic()-report['phase_started_monotonic']))
     for number in range(1,5):
@@ -423,7 +432,7 @@ def finish(conn, board, state, journal, active, report):
         blocked=bool(terminal and terminal['task_id']==active['task'] and terminal['outcome']=='blocked'
                      and old and old.status=='blocked' and report.get('native_finalized'))
         if not completed and not blocked: report['outcome']='cancelled'
-    prefix = {'success':'완료','failed':'실패','cancelled':'취소'}[report['outcome']]
+    prefix = {'success':'완료','failed':'실패','cancelled':'취소','auth_pending':'인증 보류'}[report['outcome']]
     edit_run_card(conn,journal,active,title=f"[{prefix}] PLAUD Import · {display_time(active['started'])}",
                   body=card_body(active,report),terminal=True)
     save(Path(active['directory'])/'summary.json', report)
@@ -655,17 +664,52 @@ def worker(run_dir, runtime=None):
                 preparation['seconds']=max(0,event['phase_started_monotonic']-clock-
                     sum(p['seconds'] for p in last['phases'][1:] if p['phase']<event['phase']))
         if event['phase']!=1: emit(run_dir,last)
+    auth_pending_types: tuple[type[Exception], ...] = ()
     try:
         engine,config,source_context,translator=(runtime or original_runtime)()
         save(run_dir/'engine-state.json',{'state':config['state']})
-        with source_context as source:
+        from contextlib import ExitStack
+        from plaud_obsidian.aside_login import AuthPending, assist_login
+        from plaud_obsidian.web_media import ImageWebError, WebMedia
+        auth_pending_types = (AuthPending,)
+        prompted = set()
+        with ExitStack() as resources:
+            source = resources.enter_context(source_context)
+            def authenticated(operation):
+                nonlocal source
+                while True:
+                    try: return operation()
+                    except Exception as exc:
+                        if engine.error_diagnostic(exc).get('auth_required'):
+                            kind = 'mcp'
+                        elif isinstance(exc, ImageWebError) and str(exc) in ('IMAGE_WEB_LOGIN_REQUIRED', 'IMAGE_WEB_AUTH_INVALID'):
+                            kind = 'web'
+                        else: raise
+                        if kind in prompted:
+                            raise AuthPending(kind) from None
+                        prompted.add(kind)
+                        diagnostic(run_dir,'auth-required',exc)
+                        emit(run_dir,dict(last,auth_wait=kind))
+                        try: approved = assist_login(config, kind)
+                        except Exception as error:
+                            diagnostic(run_dir,'auth-assist',error)
+                            approved = False
+                        if not approved:
+                            raise AuthPending(kind) from None
+                        if kind == 'mcp':
+                            resources.close()
+                            source = resources.enter_context(type(source_context)(config))
+                        emit(run_dir,last)
             class Source:
                 def list_records(self):
-                    try: return source.list_records()
+                    try: return authenticated(lambda: source.list_records())
                     except Exception as exc: diagnostic(run_dir,'inventory',exc); raise
                 def read_record(self,row):
-                    try: return source.read_record(row)
+                    try: return authenticated(lambda: source.read_record(row))
                     except Exception as exc: diagnostic(run_dir,'record-read',exc); raise
+            class Media:
+                def read_summary_image(self,*args,**kwargs):
+                    return authenticated(lambda: WebMedia(config).read_summary_image(*args,**kwargs))
             class Translation:
                 cache_identity=translator.cache_identity
                 def translate(self,units):
@@ -674,7 +718,7 @@ def worker(run_dir, runtime=None):
             def counts(report):
                 save(run_dir/'counts.json',{k:report.get(k,0) for k in ('records_total','records_scanned','created','updated','unchanged','restored','renamed')})
             counts({})
-            report=run_import(engine,config,Source(),Translation(),transition,progress=counts)
+            report=run_import(engine,config,Source(),Translation(),transition,progress=counts,media_source=Media())
         report['started']=started
         report['seconds']=time.monotonic()-clock
         preparation=time.monotonic()-clock-sum(p['seconds'] for p in report['phases'])
@@ -682,9 +726,14 @@ def worker(run_dir, runtime=None):
         report['phases'][0]['started']=started
         if report['outcome']=='failed': report['failure_phase']=3 if report['failed'] else 4
     except Exception as exc:
-        details=diagnostic(run_dir,'worker',exc)
-        report=dict(last,outcome='failed',started=started,ended=now(),seconds=time.monotonic()-clock,
-                    failed=[safe_code(exc)],failure_phase=last['phase'],errors=details)
+        report: dict[str, Any] = dict(last,started=started,ended=now(),seconds=time.monotonic()-clock)
+        if isinstance(exc, auth_pending_types):
+            failures = getattr(exc, 'failures', ())
+            report.update(outcome='auth_pending',auth_wait=str(exc),failed=[r['error'] for r in failures],
+                          errors=[r['diagnostic'] for r in failures if r.get('diagnostic')])
+        else:
+            report.update(outcome='failed',failed=[safe_code(exc)],failure_phase=last['phase'],
+                          errors=diagnostic(run_dir,'worker',exc))
     save(run_dir/'result.json',report)
     return report
 
