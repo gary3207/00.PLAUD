@@ -71,18 +71,18 @@ def render_transcript(record, turns, source_hash, warnings=()):
               '위 속성의 `speaker_S1` 같은 값을 고치면 화자 이름이 전체에 적용되고, 줄의 이름만 고치면 그 줄만 바뀝니다. '
               '같은 사람이 여러 화자로 나뉘었다면 그 화자들에 같은 이름을 넣으세요. 반영은 `hermes plaud speakers` 또는 다음 `local-sync` 때 이루어집니다.']
     if warnings:
-        blocks.append('> [!warning] 일부 구간 누락 가능: STT가 ' + '; '.join(warnings) + ' 반복·잡음 구간의 단어가 빠졌을 수 있으니 원본 오디오로 확인하세요.')
+        blocks.append(speakers.WARNING_TEXT)
     for t in turns:
-        blocks.append(f'### {clock(t["start"])} - {clock(t["end"])} · {names[t["speaker"]]} <!--{t["speaker"]}-->\n\n{t["text"]}')
+        blocks.append(f'### {clock(t["start"])} - {clock(t["end"])} · {names[t["speaker"]]}\n\n{t["text"]}')
     if not turns:
         blocks.append('인식된 음성이 없습니다.')
-    return speakers.dump_front(meta, '\n\n'.join(blocks) + '\n' + speakers.applied_footer(names))
+    return speakers.dump_front(meta, '\n\n'.join(blocks) + '\n' + speakers.footer(names, [t['speaker'] for t in turns]))
 
 
 def transcript_for_llm(note):
     _, body = speakers.parse_front(note)
     lines = []
-    for m in re.finditer(r'^### (\d\d:\d\d:\d\d) - \d\d:\d\d:\d\d · (.+?) <!--S\d+-->\n\n(.*?)(?=\n\n### |\n<!-- speakers-applied|\Z)', body, re.M | re.S):
+    for m in re.finditer(r'^### (\d\d:\d\d:\d\d) - \d\d:\d\d:\d\d · (.+?)(?: <!--S\d+-->)?\n\n(.*?)(?=\n\n### |\n<!-- speakers-applied|\Z)', body, re.M | re.S):
         lines.append(f'[{m[1]}] {m[2]}: {m[3].strip()}')
     return '\n'.join(lines)
 

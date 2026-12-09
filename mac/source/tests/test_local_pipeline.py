@@ -60,8 +60,8 @@ class SpeakerNames(unittest.TestCase):
         t = speakers.set_name(t, 'S2', '홍길동')
         t2, s2, changed = speakers.sync_names(t, s)
         self.assertTrue(changed)
-        self.assertIn('· 홍길동 <!--S2-->', t2)
-        self.assertEqual(t2.count('· 화자1 <!--S1-->'), 2)
+        self.assertIn('· 홍길동\n', t2)
+        self.assertEqual(t2.count('· 화자1\n'), 2)
         self.assertIn('홍길동가 공유 @홍길동', s2)
         self.assertIn('화자1은 확인 (화자10 아님)', s2)
         self.assertEqual(speakers.sync_names(t2, s2)[2], False)  # idempotent
@@ -71,15 +71,46 @@ class SpeakerNames(unittest.TestCase):
         t = t.replace('### 00:00:40 - 00:00:50 · 화자1', '### 00:00:40 - 00:00:50 · 김철수')  # only this line is corrected by hand
         t = speakers.set_name(t, 'S1', '이영희')
         t2, _, _ = speakers.sync_names(t, s)
-        self.assertIn('00:00:01 - 00:00:03 · 이영희 <!--S1-->', t2)
-        self.assertIn('00:00:40 - 00:00:50 · 김철수 <!--S1-->', t2)
+        self.assertIn('00:00:01 - 00:00:03 · 이영희\n', t2)
+        self.assertIn('00:00:40 - 00:00:50 · 김철수\n', t2)
+
+    def test_headings_have_no_marker_and_ids_live_in_one_footer(self):
+        t, _ = self.notes()
+        self.assertNotIn('<!--S', t)
+        self.assertEqual(t.count('<!--'), 2)  # speakers-applied + speaker-turns footers only
+        self.assertIn('<!-- speaker-turns: S1 S2 S1 -->', t)
+
+    def test_legacy_markers_are_converted_and_still_renamable(self):
+        t, s = self.notes()
+        legacy = t.replace('· 화자1\n', '· 화자1 <!--S1-->\n').replace('· 화자2\n', '· 화자2 <!--S2-->\n')
+        legacy = legacy.replace('<!-- speaker-turns: S1 S2 S1 -->\n', '')
+        converted, _, changed = speakers.sync_names(legacy, s)
+        self.assertTrue(changed)
+        self.assertNotIn('<!--S', converted)
+        self.assertIn('<!-- speaker-turns: S1 S2 S1 -->', converted)
+        renamed, _, _ = speakers.sync_names(speakers.set_name(converted, 'S2', '홍길동'), s)
+        self.assertIn('00:00:05 - 00:00:08 · 홍길동\n', renamed)
+
+    def test_added_heading_falls_back_to_unique_names(self):
+        t, s = self.notes()
+        t = t.replace('\n<!-- speaker-turns', '\n### 00:01:00 - 00:01:02 · 화자2\n\n추가\n\n<!-- speaker-turns', 1)  # ids no longer line up
+        t2, _, _ = speakers.sync_names(speakers.set_name(t, 'S2', '박민수'), s)
+        self.assertEqual(t2.count('· 박민수\n'), 2)
+
+    def test_old_warning_text_is_replaced(self):
+        t, s = self.notes()
+        old = t.replace('\n### 00:00:01', '\n> [!warning] 일부 구간 누락 가능: STT가 output truncated: x 반복·잡음 구간의 단어가 빠졌을 수 있으니 원본 오디오로 확인하세요.\n\n### 00:00:01', 1)
+        new, _, changed = speakers.sync_names(old, s)
+        self.assertTrue(changed)
+        self.assertNotIn('output truncated', new)
+        self.assertIn(speakers.WARNING_TEXT, new)
 
     def test_swap_names_in_one_pass(self):
         t, s = self.notes()
         t = speakers.set_name(speakers.set_name(t, 'S1', '화자2'), 'S2', '화자1')
         t2, s2, _ = speakers.sync_names(t, s)
-        self.assertIn('· 화자2 <!--S1-->', t2)
-        self.assertIn('· 화자1 <!--S2-->', t2)
+        self.assertIn('00:00:01 - 00:00:03 · 화자2\n', t2)
+        self.assertIn('00:00:05 - 00:00:08 · 화자1\n', t2)
         self.assertIn('화자1가 공유 @화자1', s2)
 
     def test_obsidian_rewritten_frontmatter_is_still_read(self):
@@ -87,7 +118,7 @@ class SpeakerNames(unittest.TestCase):
         t = t.replace('speaker_S2: "화자2"', "speaker_S2: '박민수'").replace('plaud_record_id: "%s"' % RID1, 'plaud_record_id: %s' % RID1)
         meta, _ = speakers.parse_front(t)
         self.assertEqual(meta['plaud_record_id'], RID1)
-        self.assertIn('· 박민수 <!--S2-->', speakers.sync_names(t, s)[0])
+        self.assertIn('· 박민수\n', speakers.sync_names(t, s)[0])
 
 
 class IncrementalSync(unittest.TestCase):
@@ -147,7 +178,7 @@ class IncrementalSync(unittest.TestCase):
         note.write_text(speakers.set_name(note.read_text(encoding='utf-8'), 'S1', '손주환'), encoding='utf-8')
         report = self.run_sync([record(RID1, 'Oracle')])
         self.assertEqual(report['speaker_notes_updated'], 1)
-        self.assertIn('· 손주환 <!--S1-->', note.read_text(encoding='utf-8'))
+        self.assertIn('· 손주환\n', note.read_text(encoding='utf-8'))
         self.assertEqual(self.stt_calls, [RID1])
 
     def test_truncated_stt_keeps_transcript_with_warning(self):
