@@ -26,10 +26,13 @@ def parser(existing=None):
     configure = commands.add_parser('configure', add_help=False)
     configure.add_argument('--vault', required=True)
     configure.add_argument('--output', required=True)
-    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders', 'local-sync', 'speakers', 'local-config'):
+    for name in ('status', 'login', 'sync', 'image-login', 'images', 'folders', 'local-sync', 'speakers', 'local-config', 'local-audio'):
         command = commands.add_parser(name, add_help=False)
         if name == 'local-sync':
             command.add_argument('--limit', type=int)
+        if name == 'local-audio':
+            command.add_argument('--record', nargs='+', dest='records', metavar='RECORD_ID',
+                                 help='Only these record ids (default: every local Transcript note)')
         if name == 'local-config':
             command.add_argument('--set', nargs='+', dest='destinations', metavar='FOLDER=VAULT_PATH',
                                  help='PLAUD folder name = existing Obsidian vault directory (e.g. Oracle=/path/to/vault)')
@@ -126,6 +129,11 @@ def execute(ctx, args):
                 atomic_write(note, text.encode('utf-8'))
             outputs = [(vault / local['output']) for vault in dests.values() if (vault / local['output']).is_dir()]
             return json.dumps({'notes_updated': sync_all_names(outputs)})
+        if args.action == 'local-audio':
+            from plaud_obsidian.local_pipeline import local_settings, attach_audio
+            config['folders'] = list(local_settings(config)[1])
+            with NativePlaud(config) as source:
+                return json.dumps(attach_audio(config, source, only=set(args.records or [])), ensure_ascii=False)
         if args.action == 'local-sync':
             from plaud_obsidian.local_pipeline import local_settings, local_sync
             config['folders'] = list(local_settings(config)[1])
@@ -154,6 +162,6 @@ def register(ctx):
         except Exception as exc:
             return json.dumps({'success': False, 'error': safe_error(exc)})
     ctx.register_command('plaud', command, description='수동 PLAUD 원문·전체 한국어 번역 Import',
-                         args_hint='configure|status|login|sync|image-login|images|folders|local-sync|speakers|local-config', argument_mode='text')
+                         args_hint='configure|status|login|sync|image-login|images|folders|local-sync|speakers|local-config|local-audio', argument_mode='text')
     ctx.register_cli_command('plaud', 'Manual PLAUD to Obsidian import', parser,
                              lambda args: print(execute(ctx, args)))

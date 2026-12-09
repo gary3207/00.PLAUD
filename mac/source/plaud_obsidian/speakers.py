@@ -4,7 +4,7 @@ import re
 
 # Turn headings carry no marker; the speaker id of each turn is kept in one footer comment (`speaker-turns`).
 # The legacy form `... · 화자1 <!--S1-->` is still read and converted.
-HEAD = re.compile(r'^### (\d\d:\d\d:\d\d) - (\d\d:\d\d:\d\d) · (.+?)(?: <!--(S\d+)-->)?$', re.M)
+HEAD = re.compile(r'^### (\d\d:\d\d:\d\d) - (\d\d:\d\d:\d\d) · (.+?)(?: <!--(S\d+)-->)?( \[\[[^\]\n]+\|▶\]\])?$', re.M)
 APPLIED = re.compile(r'\n?<!-- speakers-applied: (\{.*?\}) -->[ \t]*')
 TURNS = re.compile(r'\n?<!-- speaker-turns: ([S\d ]*) -->[ \t]*')
 WARNING = re.compile(r'^> \[!warning\] 일부 구간 누락 가능: .*$', re.M)
@@ -80,7 +80,7 @@ def sync_names(transcript, summary=None):
     for m, sid in zip(heads, ids):
         old_new = renamed.get(sid)
         name = old_new[1] if old_new and m[3] == old_new[0] else m[3]
-        pieces.append(body[last:m.start()] + f'### {m[1]} - {m[2]} · {name}')
+        pieces.append(body[last:m.start()] + f'### {m[1]} - {m[2]} · {name}{m[5] or ""}')
         last = m.end()
     body = ''.join(pieces) + body[last:]
     body = WARNING.sub(WARNING_TEXT, TURNS.sub('', APPLIED.sub('', body))).rstrip('\n') + '\n'
@@ -93,6 +93,22 @@ def sync_names(transcript, summary=None):
             smeta, sbody = parse_front(summary)
             new_summary = dump_front(smeta, pattern.sub(lambda m: mapping[m[0]], sbody)) if smeta else pattern.sub(lambda m: mapping[m[0]], summary)
     return dump_front(meta, body), new_summary, True
+
+
+def seconds(clock):
+    h, m, s = map(int, clock.split(':'))
+    return h * 3600 + m * 60 + s
+
+
+def add_play_links(body, audio_name):
+    """Append a `▶` link to every turn heading; Media Extended plays only `#t=start,end`. Idempotent.
+    shortcut: headings hold whole seconds, so a link can include up to ~1 s of the neighbouring turn;
+    store 0.1 s times in the note if that proves too coarse."""
+    def head(m):
+        start, end = seconds(m[1]), max(seconds(m[2]), seconds(m[1])) + 1
+        legacy = f' <!--{m[4]}-->' if m[4] else ''
+        return f'### {m[1]} - {m[2]} · {m[3]}{legacy} [[{audio_name}#t={start},{end}|▶]]'
+    return HEAD.sub(head, body)
 
 
 def set_name(transcript, speaker_id, name):

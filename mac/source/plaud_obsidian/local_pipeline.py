@@ -82,7 +82,7 @@ def render_transcript(record, turns, source_hash, warnings=()):
 def transcript_for_llm(note):
     _, body = speakers.parse_front(note)
     lines = []
-    for m in re.finditer(r'^### (\d\d:\d\d:\d\d) - \d\d:\d\d:\d\d · (.+?)(?: <!--S\d+-->)?\n\n(.*?)(?=\n\n### |\n<!-- speakers-applied|\Z)', body, re.M | re.S):
+    for m in re.finditer(r'^### (\d\d:\d\d:\d\d) - \d\d:\d\d:\d\d · (.+?)(?: <!--S\d+-->)?(?: \[\[[^\]\n]+\|▶\]\])?\n\n(.*?)(?=\n\n### |\n<!-- speakers-applied|\Z)', body, re.M | re.S):
         lines.append(f'[{m[1]}] {m[2]}: {m[3].strip()}')
     return '\n'.join(lines)
 
@@ -201,6 +201,52 @@ def sync_all_names(outputs):
                     atomic_write(summary_path, new_s.encode('utf-8'))
                 changed += 1
     return changed
+
+
+def attach_audio(settings, source, only=None):
+    """Save a compressed copy of each recording in the vault and add a `▶` link to every turn of its Transcript.
+    Idempotent: a note that already has `plaud_audio` and its file is skipped. `only`: record ids to handle."""
+    local, dests = local_settings(settings)
+    report = {'attached': 0, 'skipped': 0, 'failed': [], 'audio_bytes': 0}
+    outputs = []
+    for vault in dests.values():
+        output, state = paths(dict(settings, vault=str(vault), output=local['output']))
+        outputs.append((vault.resolve(), output))
+    with writer_lock(state):
+        work_root = state / 'tmp'
+        work_root.mkdir(parents=True, exist_ok=True)
+        for vault, output in outputs:
+            index = index_notes(output)
+            for (rid, key), items in sorted(index.items(), key=lambda kv: kv[0][0]):
+                if key != 'Transcript' or len(items) != 1 or (only and rid not in only):
+                    continue
+                note, meta = items[0]
+                audio = vault / meta['plaud_audio'] if meta.get('plaud_audio') else None
+                if audio and audio.is_file() and audio.stat().st_size:
+                    report['skipped'] += 1
+                    continue
+                try:
+                    audio = output / '_audio' / note.parent.relative_to(output) / f'{rid}.mp3'
+                    with tempfile.TemporaryDirectory(dir=work_root) as work:
+                        file = source.transport.call('get_file', {'file_id': rid})
+                        original = Path(work) / 'audio.mp3'
+                        download(file.get('presigned_url'), original)
+                        audio.parent.mkdir(parents=True, exist_ok=True)
+                        part = audio.with_suffix('.part.mp3')
+                        local_stt.to_mp3(local['ffmpeg'], original, part)
+                        os.replace(part, audio)
+                    text = note.read_text(encoding='utf-8')
+                    fmeta, body = speakers.parse_front(text)
+                    fmeta['plaud_audio'] = audio.relative_to(vault).as_posix()
+                    atomic_write(note, speakers.dump_front(fmeta, speakers.add_play_links(body, audio.name)).encode('utf-8'))
+                    report['attached'] += 1
+                    report['audio_bytes'] += audio.stat().st_size
+                except RuntimeError as exc:
+                    if isinstance(exc, MCPToolError) and exc.diagnostic.get('code') == 'PLAUD_AUTH_REQUIRED':
+                        raise
+                    code = str(exc)
+                    report['failed'].append({'id': rid, 'error': code if re.fullmatch(r'[A-Z][A-Z0-9_]{2,100}', code) else 'RuntimeError'})
+    return report
 
 
 def local_sync(settings, source, *, limit=None, stt=None, summarizer=None):

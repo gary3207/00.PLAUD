@@ -105,6 +105,19 @@ class SpeakerNames(unittest.TestCase):
         self.assertNotIn('output truncated', new)
         self.assertIn(speakers.WARNING_TEXT, new)
 
+    def test_play_links_are_idempotent_and_survive_rename(self):
+        t, s = self.notes()
+        meta, body = speakers.parse_front(t)
+        linked = speakers.dump_front(meta, speakers.add_play_links(body, 'rec.mp3'))
+        self.assertIn('### 00:00:01 - 00:00:03 · 화자1 [[rec.mp3#t=1,4|▶]]', linked)
+        self.assertIn('### 00:00:05 - 00:00:08 · 화자2 [[rec.mp3#t=5,9|▶]]', linked)
+        again = speakers.dump_front(meta, speakers.add_play_links(speakers.parse_front(linked)[1], 'rec.mp3'))
+        self.assertEqual(again, linked)
+        renamed, _, _ = speakers.sync_names(speakers.set_name(linked, 'S2', '홍길동'), s)
+        self.assertIn('· 홍길동 [[rec.mp3#t=5,9|▶]]', renamed)
+        self.assertIn('· 화자1 [[rec.mp3#t=1,4|▶]]', renamed)
+        self.assertIn('[00:00:05] 홍길동: 네', lp.transcript_for_llm(renamed))  # the link never leaks into the LLM text
+
     def test_swap_names_in_one_pass(self):
         t, s = self.notes()
         t = speakers.set_name(speakers.set_name(t, 'S1', '화자2'), 'S2', '화자1')
@@ -185,6 +198,23 @@ class IncrementalSync(unittest.TestCase):
         self.warnings = ['output truncated: decode hit the context/generation cap before end-of-stream']
         self.assertEqual(self.run_sync([record(RID1, 'Oracle')])['failed'], [])
         self.assertIn('일부 구간 누락 가능', next(self.oracle.rglob('*Transcript.md')).read_text(encoding='utf-8'))
+
+    def test_attach_audio_adds_file_and_links_once(self):
+        self.run_sync([record(RID1, 'Oracle')])
+        fake_src = type('S', (), {'transport': type('T', (), {'call': staticmethod(lambda name, args: {'presigned_url': 'https://x/a.mp3'})})})
+        def fake_download(url, target):
+            Path(target).write_bytes(b'mp3')
+        def fake_mp3(ffmpeg, source, target, kbps=32):
+            Path(target).write_bytes(b'small')
+        with unittest.mock.patch.object(lp, 'download', fake_download), unittest.mock.patch.object(lp.local_stt, 'to_mp3', fake_mp3):
+            first = lp.attach_audio(self.settings, fake_src(), only={RID1})
+            second = lp.attach_audio(self.settings, fake_src())
+        self.assertEqual((first['attached'], first['failed'], second['attached'], second['skipped']), (1, [], 0, 1))
+        audio = self.oracle / 'Meeting Minutes/_audio/2026/10' / (RID1 + '.mp3')
+        self.assertEqual(audio.read_bytes(), b'small')
+        note = next(self.oracle.rglob('*Transcript.md')).read_text(encoding='utf-8')
+        self.assertIn('plaud_audio: "Meeting Minutes/_audio/2026/10/%s.mp3"' % RID1, note)
+        self.assertEqual(note.count('|▶]]'), 2)
 
     def test_destinations_required(self):
         with self.assertRaises(RuntimeError):

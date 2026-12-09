@@ -24,6 +24,11 @@ def to_wav(ffmpeg, source, target):
     run([ffmpeg, '-y', '-loglevel', 'error', '-i', source, '-ar', 16000, '-ac', 1, '-c:a', 'pcm_s16le', target])
 
 
+def to_mp3(ffmpeg, source, target, kbps=32):
+    """Speech-quality mono mp3 for listening inside the vault (about 0.24 MB per minute)."""
+    run([ffmpeg, '-y', '-loglevel', 'error', '-i', source, '-ac', 1, '-ar', 16000, '-b:a', f'{kbps}k', target])
+
+
 def parse_words(text):
     words, on = [], False
     for line in text.splitlines():
