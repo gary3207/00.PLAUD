@@ -203,6 +203,20 @@ def sync_all_names(outputs):
     return changed
 
 
+def link_summary(items, audio_name):
+    """Idempotent: links the timestamps of the single Summary note of a recording, if it exists."""
+    if len(items) != 1:
+        return 0
+    path = items[0][0]
+    text = path.read_text(encoding='utf-8')
+    fmeta, body = speakers.parse_front(text)
+    linked = speakers.link_checks(body, audio_name)
+    if linked != body:
+        atomic_write(path, speakers.dump_front(fmeta, linked).encode('utf-8'))
+        return 1
+    return 0
+
+
 def attach_audio(settings, source, only=None):
     """Save a compressed copy of each recording in the vault and add a `▶` link to every turn of its Transcript.
     Idempotent: a note that already has `plaud_audio` and its file is skipped. `only`: record ids to handle."""
@@ -225,6 +239,7 @@ def attach_audio(settings, source, only=None):
                 audio = vault / meta['plaud_audio'] if meta.get('plaud_audio') else None
                 if audio and audio.is_file() and audio.stat().st_size:
                     report['skipped'] += 1
+                    link_summary(index.get((rid, 'Summary'), []), audio.name)
                     continue
                 try:
                     audio = output / '_audio' / note.parent.relative_to(output) / f'{rid}.mp3'
@@ -240,6 +255,7 @@ def attach_audio(settings, source, only=None):
                     fmeta, body = speakers.parse_front(text)
                     fmeta['plaud_audio'] = audio.relative_to(vault).as_posix()
                     atomic_write(note, speakers.dump_front(fmeta, speakers.add_play_links(body, audio.name)).encode('utf-8'))
+                    link_summary(index.get((rid, 'Summary'), []), audio.name)
                     report['attached'] += 1
                     report['audio_bytes'] += audio.stat().st_size
                 except RuntimeError as exc:

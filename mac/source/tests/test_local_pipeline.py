@@ -118,6 +118,15 @@ class SpeakerNames(unittest.TestCase):
         self.assertIn('· 화자1 [[rec.mp3#t=1,4|▶]]', renamed)
         self.assertIn('[00:00:05] 홍길동: 네', lp.transcript_for_llm(renamed))  # the link never leaks into the LLM text
 
+    def test_check_links_only_in_confirm_section_and_idempotent(self):
+        body = '## 안건별\n\n- 08:07 언급 아님 (00:01:00)\n\n## 확인 필요\n\n1. "솔트리온" (00:08:07)\n2. "A / B" (00:14:56 / 00:21:15) (5:30)\n'
+        once = speakers.link_checks(body, 'rec.mp3')
+        self.assertIn('- 08:07 언급 아님 (00:01:00)', once)  # outside the section: untouched
+        self.assertIn('(00:08:07 [[rec.mp3#t=487,497|▶]])', once)
+        self.assertIn('(00:14:56 [[rec.mp3#t=896,906|▶]] / 00:21:15 [[rec.mp3#t=1275,1285|▶]])', once)
+        self.assertIn('(5:30 [[rec.mp3#t=330,340|▶]])', once)
+        self.assertEqual(speakers.link_checks(once, 'rec.mp3'), once)
+
     def test_swap_names_in_one_pass(self):
         t, s = self.notes()
         t = speakers.set_name(speakers.set_name(t, 'S1', '화자2'), 'S2', '화자1')

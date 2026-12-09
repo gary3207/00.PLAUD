@@ -111,6 +111,22 @@ def add_play_links(body, audio_name):
     return HEAD.sub(head, body)
 
 
+TIME = re.compile(r'(?<![\d:\[])(\d{1,2}:\d{2}(?::\d{2})?)(?![\d:\]])(?! ?\[\[)')
+
+
+def link_checks(body, audio_name, span=10):
+    """Add a `▶` link after each timestamp in the `## 확인 필요` section: plays `span` seconds from that point.
+    Only that section is touched. Idempotent (timestamps already followed by a link are skipped)."""
+    head = body.find('## 확인 필요')
+    if head < 0:
+        return body
+    def stamp(m):
+        parts = [int(x) for x in m[1].split(':')]
+        start = parts[0] * 3600 + parts[1] * 60 + parts[2] if len(parts) == 3 else parts[0] * 60 + parts[1]
+        return f'{m[1]} [[{audio_name}#t={start},{start + span}|▶]]'
+    return body[:head] + TIME.sub(stamp, body[head:])
+
+
 def set_name(transcript, speaker_id, name):
     """Edit one `speaker_Sn` property (what the user does in Obsidian's Properties panel)."""
     meta, body = parse_front(transcript)
