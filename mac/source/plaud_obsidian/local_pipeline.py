@@ -207,7 +207,7 @@ def attach_audio(settings, source, only=None):
     """Save a compressed copy of each recording in the vault and add a `▶` link to every turn of its Transcript.
     Idempotent: a note that already has `plaud_audio` and its file is skipped. `only`: record ids to handle."""
     local, dests = local_settings(settings)
-    report = {'attached': 0, 'skipped': 0, 'failed': [], 'audio_bytes': 0}
+    report = {'attached': 0, 'skipped': 0, 'failed': [], 'audio_bytes': 0, 'speaker_notes_updated': 0}
     outputs = []
     for vault in dests.values():
         output, state = paths(dict(settings, vault=str(vault), output=local['output']))
@@ -215,6 +215,7 @@ def attach_audio(settings, source, only=None):
     with writer_lock(state):
         work_root = state / 'tmp'
         work_root.mkdir(parents=True, exist_ok=True)
+        report['speaker_notes_updated'] = sync_all_names([output for _, output in outputs])
         for vault, output in outputs:
             index = index_notes(output)
             for (rid, key), items in sorted(index.items(), key=lambda kv: kv[0][0]):
