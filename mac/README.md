@@ -87,6 +87,7 @@ hermes plaud folders --clear                    # 다시 전체 가져오기
 - 공식 MCP 목록에는 폴더 정보가 없어 PLAUD 웹 API로 폴더를 읽습니다. 따라서 `hermes plaud image-login`이 먼저 필요합니다. 녹음은 MCP 녹음 ID와 일치시켜 고릅니다.
 - 폴더를 선택한 상태에서 인증 만료·폴더 없음·웹 API 응답 이상이 생기면 **전체를 가져오지 않고 중단**합니다. 오류 코드: `IMAGE_WEB_LOGIN_REQUIRED`(image-login 재실행), `FOLDER_NOT_FOUND`(이름 확인), `FOLDER_PAGINATION`·`FOLDER_SCHEMA`·`FOLDER_TREE_TOO_LARGE`(웹 API 구조 변경 가능성).
 - 선택을 바꿔도 기존 노트는 삭제·이동하지 않습니다. 이후 실행에서 선택 밖 녹음을 처리하지 않을 뿐입니다. Kanban 수동 실행도 같은 선택을 따릅니다.
+- 폴더를 선택하면 새 노트는 `<출력 폴더>/<선택한 폴더 경로>/YYYY/MM/`에 저장됩니다(하위 폴더 구조 유지, 부모와 자식을 함께 고르면 더 깊은 폴더 기준). 선택하지 않으면 `<출력 폴더>/YYYY/MM/`입니다. Windows 버전은 폴더를 선택해도 `YYYY/MM/`을 씁니다.
 - `sync` 결과 JSON의 `folder_filter`에 선택한 폴더, 폴더 안 항목 수(`recordings_in_folders`), 실제 대상 수(`selected`), 폴더에는 있으나 MCP 목록에 없는 항목 수(`not_in_mcp_inventory`)가 나옵니다. 파일이 둘 이상 든 녹음의 추가 파일이 여기에 잡힐 수 있습니다.
 - PLAUD 내부 웹 API(`/file-app/v4/folders/content`)에 의존하므로 서비스 구조가 바뀌면 유지보수가 필요합니다.
 
