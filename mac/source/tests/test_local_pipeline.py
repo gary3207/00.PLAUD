@@ -247,5 +247,54 @@ class IncrementalSync(unittest.TestCase):
             lp.local_sync({'state': '/x', 'local': {}}, FakeSource([]))
 
 
+class LocalLlmModelName(unittest.TestCase):
+    """Loopback stand-in for Splash: lists its model ids and rejects any other model name with 404."""
+
+    def setUp(self):
+        import http.server, json, threading
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def reply(self, code, data):
+                raw = json.dumps(data).encode()
+                self.send_response(code)
+                self.send_header('Content-Length', str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                self.reply(200, {'data': [{'id': 'Qwen4-35B-A3B'}, {'id': 'alias/Qwen4'}]})
+
+            def do_POST(self):
+                model = json.loads(self.rfile.read(int(self.headers['Content-Length'])))['model']
+                if model in ('Qwen4-35B-A3B', 'alias/Qwen4'):
+                    self.reply(200, {'choices': [{'message': {'content': '<think>x</think>요약'}}]})
+                else:
+                    self.reply(404, {'error': {'message': f'model {model} not found'}})
+
+            def log_message(self, format, *args):
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+        self.url = f'http://127.0.0.1:{self.server.server_address[1]}/v1/chat/completions'
+
+    def test_chat_uses_the_served_model_name(self):
+        self.assertEqual(lp.chat(self.url, 's', 'u'), '요약')
+
+    def test_http_error_reports_the_server_reason(self):
+        with unittest.mock.patch.object(lp, 'served_model', return_value='local'):
+            with self.assertRaisesRegex(RuntimeError, '^LOCAL_LLM_HTTP_404: .*model local not found'):
+                lp.chat(self.url, 's', 'u')
+
+    def test_server_down_is_unavailable(self):
+        url = self.url
+        self.server.shutdown()
+        self.server.server_close()
+        with self.assertRaisesRegex(RuntimeError, '^LOCAL_LLM_UNAVAILABLE$'):
+            lp.chat(url, 's', 'u')
+
+
 if __name__ == '__main__':
     unittest.main()

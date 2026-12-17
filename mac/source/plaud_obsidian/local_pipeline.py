@@ -4,6 +4,7 @@ import os
 import re
 import shutil
 import tempfile
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -99,14 +100,25 @@ def translate_transcript(path, url):
         atomic_write(path, speakers.dump_front(meta, new_body).encode('utf-8'))
 
 
+def served_model(url):
+    """First model id the server lists: Splash rejects unknown names such as 'local' (llama-server ignored them)."""
+    try:
+        with urllib.request.urlopen(url.rsplit('/chat/completions', 1)[0] + '/models', timeout=10) as response:
+            return json.load(response)['data'][0]['id']
+    except (OSError, ValueError, KeyError, IndexError, TypeError):
+        raise RuntimeError('LOCAL_LLM_UNAVAILABLE') from None
+
+
 def chat(url, system, user, max_tokens=24000):
-    body = json.dumps({'model': 'local', 'temperature': 0.2, 'max_tokens': max_tokens,
+    body = json.dumps({'model': served_model(url), 'temperature': 0.2, 'max_tokens': max_tokens,
                        'chat_template_kwargs': {'enable_thinking': False},
                        'messages': [{'role': 'system', 'content': system}, {'role': 'user', 'content': user}]}).encode()
     request = urllib.request.Request(url, data=body, headers={'Content-Type': 'application/json'})
     try:
         with urllib.request.urlopen(request, timeout=3600) as response:
             text = json.load(response)['choices'][0]['message']['content']
+    except urllib.error.HTTPError as exc:  # the server answered: report its reason instead of "unavailable"
+        raise RuntimeError(f'LOCAL_LLM_HTTP_{exc.code}: {exc.read(300).decode("utf-8", "replace")}') from None
     except (OSError, ValueError, KeyError, IndexError):
         raise RuntimeError('LOCAL_LLM_UNAVAILABLE') from None
     text = re.sub(r'<think>.*?</think>', '', text or '', flags=re.S).strip()
