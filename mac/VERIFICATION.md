@@ -1,5 +1,7 @@
 # macOS 검증 기록
 
+> 🇺🇸 English: [VERIFICATION.en.md](VERIFICATION.en.md)
+
 Windows 버전([`../windows/VERIFICATION.md`](../windows/VERIFICATION.md))을 macOS로 옮긴 변경에 대한 검증입니다. 검증한 것과 검증하지 못한 것을 구분합니다.
 
 ## 환경
@@ -15,7 +17,7 @@ Windows 버전([`../windows/VERIFICATION.md`](../windows/VERIFICATION.md))을 ma
 | 플러그인 오프라인 테스트 `source/tests` | 155개 통과, 3개 skip (Windows 전용: junction 2, OneDrive reparse tag 1) |
 | Kanban 오프라인 테스트 `source/kanban` | 50개 통과 (취소 시 프로세스 트리 종료·crash 복구·중복 실행 방지 포함) |
 | 격리 설치 `source/verify_install.py` | PASS: 임시 Hermes home에 설치, `npm install @plaud-ai/mcp@0.3.14`, 활성화, 새 CLI 인식, 설정, 실제 MCP handshake. 로그인 시도 없음, 기존 Profile 수정 없음 |
-| GitHub 고정 commit 설치 (`verify_install.py --repo gary3207/Hermes_Plugin_00.PLAUD/mac/source --revision 35b1c83b7900fcbfcc88c2ef50b784145cdc5183 --kanban`) | PASS: 엔진·Kanban 설치(payload 12·4개 동일), 새 CLI 인식, 설정, MCP handshake, 번들 스킬 `hermes-plaud-kanban:plaud-kanban-manual-jobs` 조회(macOS), 대기 카드가 자동 시작되지 않음. 계정 로그인·Import 시도 없음. 이 SHA 이후 commit은 문서만 변경 |
+| GitHub 고정 commit 설치 (`verify_install.py --repo gary3207/Hermes_Plugin_00.PLAUD/mac/source --revision 35b1c83b7900fcbfcc88c2ef50b784145cdc5183 --kanban`, 당시 저장소 이름이며 현재는 `gary3207/00.PLAUD`) | PASS: 엔진·Kanban 설치(payload 12·4개 동일), 새 CLI 인식, 설정, MCP handshake, 번들 스킬 `hermes-plaud-kanban:plaud-kanban-manual-jobs` 조회(macOS), 대기 카드가 자동 시작되지 않음. 계정 로그인·Import 시도 없음. 이 SHA 이후 commit은 문서만 변경 |
 | Keychain 암·복호화 | 임시(비밀번호 없는) Keychain 파일에서 `security` CLI 경로 전체 검증: 왕복 복호화, 변조·비정상 입력 거부, 평문 미노출, 키가 `ps`에 노출되지 않음(`security -i` 표준입력 사용), 복호화는 키를 새로 만들지 않음 |
 | Keychain 접근 불가 시 | 평문 저장 없이 `IMAGE_WEB_AUTH_INVALID`로 중단 (단위 테스트) |
 | Aside CLI 실제 호출 | `aside repl --host local --profile <ID> --json` 이 실제 Aside에서 응답. 플러그인이 쓰는 인자 형식과 동일 |
@@ -48,3 +50,18 @@ My files 폴더를 골라 가져오는 기능(`hermes plaud folders`)에 대한 
 - 플러그인의 워크스페이스 토큰으로 실제 `folders/content`를 호출하는 경로: 검증 세션에서 Keychain이 잠겨 있어 실행하지 못했습니다. 웹앱 응답 재생으로 대신했으며, 이 Mac에서 `hermes plaud folders`로 확인해야 합니다(기존 `files/detail`과 같은 `file-app/v4` 계열이라 같은 토큰이 허용될 가능성이 높지만 확인되지 않았습니다).
 - `next_cursor` 요청 인자 이름(`cursor`): 실제 계정의 폴더는 모두 한 페이지(300개 이하)여서 다음 페이지 요청을 관찰하지 못했습니다. 반복·무시되는 cursor는 중단하도록 되어 있습니다.
 - Windows에서의 실행(회사 PC의 `Oracle` 선택 포함)은 하지 못했습니다.
+
+## 로컬 처리 (local-sync·local-audio)
+
+**확인한 것**
+
+- 실제 PLAUD 계정으로 운영했습니다. 2026-12-09 기준 두 vault의 Summary 46건이 모두 `plaud_pipeline: "local-v1"`이었고, 2026-12-17 08~11시 실행은 Kanban에서 성공으로 끝났습니다.
+- 전사·화자 분리의 LMC 경유(2026-12-17, commit `8dd5585`): 설치본에서 합성 음성으로 12단어·3구간을 얻었고, LMC 로그에 `stt`·`nemotron-diar` 승인이 남았습니다. 실제 녹음은 쓰지 않았습니다.
+- LLM 모델 이름 자동 선택(2026-12-17, commit `2686b2b`): 8081이 모델 이름을 검사하는 서버(Splash)로 바뀐 뒤 `local`이라는 고정 이름이 404로 거부되어, 12~16시 5회 요약이 보류됐습니다. 수정 후 `/v1/models`의 첫 ID를 보내며, 실제 8081 서버에 합성 요청을 보내 `Qwen4-35B-A3B` 선택과 정상 응답을 확인했습니다.
+- 오프라인 테스트: Mac 엔진 213개 실행, 3개 skip, 오류 5건(Keychain·로그인 관련 환경 오류로 수정 전과 같음). 새 테스트 3개(로컬 HTTP 서버로 모델 이름 선택, HTTP 오류 이유 표시, 서버 중단)는 수정 전 코드에서 2개가 실패하는 것을 확인했습니다.
+
+**검증하지 못한 것**
+
+- 모델 이름 수정 뒤 실제 녹음의 요약·번역 전체 실행. 보류된 요약 3건은 다음 수동 실행에서 처리됩니다.
+- 여러 모델을 올린 서버에서 첫 번째가 아닌 모델을 골라야 하는 경우(설정 키 없음).
+- `translation_pending`은 Kanban 스크립트의 종료 코드에 반영되지 않아, 번역 실패가 카드에 드러나지 않을 수 있습니다.

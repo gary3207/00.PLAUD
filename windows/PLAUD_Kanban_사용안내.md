@@ -1,5 +1,7 @@
 # PLAUD Import — Kanban 수동 실행
 
+> 🇺🇸 English: [PLAUD_Kanban_사용안내.en.md](PLAUD_Kanban_사용안내.en.md)
+
 기존 Import 엔진 `hermes-plaud`에 선택적으로 연결하는 별도 플러그인 `hermes-plaud-kanban`입니다. 엔진을 복제하지 않고 동일 Profile에 설치된 엔진·설정·번역·캐시를 재사용합니다. 자동 시간 예약은 없으며, 사용자가 Ready로 이동한 대기 카드만 실행합니다.
 
 ## 저장소 구조
@@ -18,7 +20,7 @@
 그다음 같은 Profile에 연결 플러그인을 설치합니다.
 
 ```text
-hermes plugins install gary3207/Hermes_Plugin_00.PLAUD/windows/source/kanban --no-enable --yes-deps
+hermes plugins install gary3207/00.PLAUD/windows/source/kanban --no-enable --yes-deps
 hermes plugins enable hermes-plaud-kanban --no-allow-tool-override
 hermes plugins doctor hermes-plaud-kanban --ci
 hermes plaud-kanban status --board default

@@ -1,5 +1,7 @@
 # Verification
 
+> 🇰🇷 한국어: [VERIFICATION.ko.md](VERIFICATION.ko.md)
+
 ## 2026-11-16 original Summary images and direct workspace API
 
 - Summary-card originals are stored below the configured Vault output folder's `_attachments/YYYY/MM/<record-id>/` and embedded locally. Source text, Korean translations, successful text/translation caches and existing note locations remain preserved. Image-only backfill is separate from Import and translation.

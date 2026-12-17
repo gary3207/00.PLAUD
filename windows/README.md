@@ -1,5 +1,7 @@
 # Hermes PLAUD → Obsidian (Windows)
 
+> 🇺🇸 English: [README.en.md](README.en.md)
+
 > 이 폴더는 **Windows** 전용입니다. macOS는 [`../mac`](../mac/README.md)을 사용하세요. 아래 `source/...` 상대 경로와 명령은 이 `windows/` 폴더를 기준으로 합니다. 저장소 구조 변경(이전 `source/` → `windows/source/`)으로 GitHub 설치 경로가 바뀌었습니다.
 
 수동 실행으로 PLAUD의 Transcript, 모든 Summary, Highlights를 원문 보존형 Markdown으로 가져오는 Hermes standalone 플러그인입니다. 자동 시간 예약·스케줄러·Hermes Core 수정은 없습니다. 선택적 Kanban 연결 플러그인은 사용자가 Ready로 이동한 카드만 실행합니다.
@@ -105,7 +107,7 @@ Aside 프로필을 지정하려면 `aside host profiles --host local`로 확인�
 현재 저장소는 공개이며 소스 조회에는 계정 인증이 필요하지 않습니다. GitHub 접근 정책에 따라 인증이 필요한 환경에서는 해당 계정의 credential helper를 사용하세요. PLAUD·모델 인증은 소스 다운로드와 별개입니다.
 
 ```text
-hermes plugins install gary3207/Hermes_Plugin_00.PLAUD/windows/source --no-enable --yes-deps
+hermes plugins install gary3207/00.PLAUD/windows/source --no-enable --yes-deps
 ```
 
 정확한 버전으로 재구성하려면 검증된 40자리 commit SHA를 `--ref`에 지정합니다.
