@@ -43,6 +43,23 @@ class SttParsing(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 local_stt.transcribe('cli', 'm', 'w')
 
+    def test_model_commands_use_lmc_profiles(self):
+        for func, profile, stdout in ((local_stt.transcribe, 'stt', 'words: 0\n'),
+                                      (local_stt.diarize, 'nemotron-diar', 'speaker segments: 0\n')):
+            with self.subTest(profile=profile), unittest.mock.patch.object(local_stt.subprocess, 'run') as run:
+                run.return_value = unittest.mock.Mock(returncode=0, stdout=stdout)
+                func('/test/transcribe-cli', 'model', 'speech.wav')
+                argv = run.call_args.args[0]
+                self.assertEqual(argv[:7], ['/usr/bin/python3', '-I', str(Path.home() /
+                    'Hermes/Projects/00.Agent/00.Local_Model_Control/source/lmc.py'),
+                    'run', profile, '--', '/test/transcribe-cli'])
+
+    def test_guard_refusal_is_not_a_partial_transcript_or_memory_diagnosis(self):
+        with unittest.mock.patch.object(local_stt.subprocess, 'run') as run:
+            run.return_value = unittest.mock.Mock(returncode=75, stdout='words: 0\n', stderr='lmc: bad profile')
+            with self.assertRaisesRegex(RuntimeError, '^LOCAL_STT_GUARD_REFUSED$'):
+                local_stt.transcribe('cli', 'm', 'w')
+
     def test_no_words_no_turns(self):
         self.assertEqual(local_stt.build_turns([], []), [])
 
