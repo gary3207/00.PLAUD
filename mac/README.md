@@ -109,7 +109,7 @@ PLAUD의 Transcript·Summary를 가져오는 `sync`와 달리, 녹음 오디오�
 **준비**
 
 - `ffmpeg`, `transcribe-cli`와 두 모델 파일, 그리고 OpenAI 호환 LLM 서버가 필요합니다. 기본 경로는 `~/Hermes/Projects/00.Agent/00.Hermes/source/local-ai` 아래이며, 설정 `plugins.entries.hermes-plaud.settings.local` 아래 같은 이름의 키(`transcribe_cli`, `stt_model`, `diar_model`, `ffmpeg`, `llm_url`, `output`)로 바꿀 수 있습니다.
-- 전사·화자 분리는 공용 메모리 가드 LMC(`~/Hermes/Projects/00.Agent/00.Local_Model_Control/source/lmc.py`)의 `stt`·`nemotron-diar` 프로필로 실행합니다. 가드가 거부하면 `LOCAL_STT_GUARD_REFUSED`로 중단하며, 가드를 우회하지 않습니다.
+- 전사는 LMC의 상주 STT 서버(`127.0.0.1:8090`, `scripts/stt_client.py`)를 먼저 쓰고, 서버가 꺼져 있으면 LMC `stt` 프로필로 `transcribe-cli`를 한 번 실행합니다. 화자 분리는 LMC `nemotron-diar` 프로필로 실행합니다(LMC: `~/Hermes/Projects/00.Agent/00.Local_Model_Control/source`). 가드가 거부하면 `LOCAL_STT_GUARD_REFUSED`로 중단하며, 가드를 우회하지 않습니다.
 - PLAUD 최상위 폴더마다 저장할 vault를 지정합니다. 지정하지 않은 폴더의 녹음은 건너뛰고 `unmapped`로 셉니다.
 
 ```text

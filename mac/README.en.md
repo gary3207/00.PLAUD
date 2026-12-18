@@ -109,7 +109,7 @@ Unlike `sync`, which imports PLAUD Transcripts and Summaries, this separate path
 **Prerequisites**
 
 - `ffmpeg`, `transcribe-cli`, both model files, and an OpenAI-compatible LLM server are required. Default paths are under `~/Hermes/Projects/00.Agent/00.Hermes/source/local-ai` and can be changed using the keys of the same names (`transcribe_cli`, `stt_model`, `diar_model`, `ffmpeg`, `llm_url`, `output`) under `plugins.entries.hermes-plaud.settings.local`.
-- Transcription and diarization run through the `stt` and `nemotron-diar` profiles of the shared memory guard LMC (`~/Hermes/Projects/00.Agent/00.Local_Model_Control/source/lmc.py`). If the guard refuses, processing stops with `LOCAL_STT_GUARD_REFUSED`; the guard is not bypassed.
+- Transcription first uses LMC's resident STT server (`127.0.0.1:8090`, `scripts/stt_client.py`); when it is down, `transcribe-cli` runs once under the LMC `stt` profile. Diarization runs under the LMC `nemotron-diar` profile (LMC: `~/Hermes/Projects/00.Agent/00.Local_Model_Control/source`). If the guard refuses, processing stops with `LOCAL_STT_GUARD_REFUSED`; the guard is not bypassed.
 - Specify the destination vault for each top-level PLAUD folder. Recordings in unmapped folders are skipped and counted as `unmapped`.
 
 ```text
