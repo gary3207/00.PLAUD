@@ -44,8 +44,12 @@ class SttParsing(unittest.TestCase):
                 local_stt.transcribe('cli', 'm', 'w')
 
     def test_model_commands_use_lmc_profiles(self):
-        for func, profile, stdout in ((local_stt.transcribe, 'stt', 'words: 0\n'),
-                                      (local_stt.diarize, 'nemotron-diar', 'speaker segments: 0\n')):
+        with unittest.mock.patch.object(local_stt.subprocess, 'run') as run:  # STT: resident server, else lmc 'stt'
+            run.return_value = unittest.mock.Mock(returncode=0, stdout='words: 0\n')
+            local_stt.transcribe('/test/transcribe-cli', 'model', 'speech.wav')
+            argv = run.call_args.args[0]
+            self.assertEqual(argv[:5], ['/usr/bin/python3', '-I', str(local_stt.STT_CLIENT), '--cli', '/test/transcribe-cli'])
+        for func, profile, stdout in ((local_stt.diarize, 'nemotron-diar', 'speaker segments: 0\n'),):
             with self.subTest(profile=profile), unittest.mock.patch.object(local_stt.subprocess, 'run') as run:
                 run.return_value = unittest.mock.Mock(returncode=0, stdout=stdout)
                 func('/test/transcribe-cli', 'model', 'speech.wav')

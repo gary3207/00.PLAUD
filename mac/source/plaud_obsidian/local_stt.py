@@ -4,6 +4,7 @@ import subprocess
 from pathlib import Path
 
 LMC = Path.home() / 'Hermes/Projects/00.Agent/00.Local_Model_Control/source/lmc.py'
+STT_CLIENT = LMC.parent / 'scripts/stt_client.py'  # resident STT server, else a one-shot CLI under lmc (exit 75 = refused)
 
 WORD = re.compile(r'^\s+\[\s*([\d.]+)\s*->\s*([\d.]+)\]\s(.+)$')
 SEGMENT = re.compile(r'^\s+\[\s*([\d.]+)\s*->\s*([\d.]+)\]\s+(S\d+)\s*$')
@@ -11,7 +12,7 @@ GAP = 3.0  # same speaker pauses longer than this start a new turn
 MIN_SPEAKER = 5.0  # seconds; diarizers emit spurious speakers with a few seconds of speech
 
 
-def run(cmd, timeout=3600, partial_ok=False, profile=None):
+def run(cmd, timeout=3600, partial_ok=False, profile=None, guarded=False):
     """stdout of the CLI; partial output is accepted from the model, not from a guard refusal."""
     if profile:
         cmd = ['/usr/bin/python3', '-I', LMC, 'run', profile, '--', *cmd]
@@ -20,7 +21,7 @@ def run(cmd, timeout=3600, partial_ok=False, profile=None):
                                 timeout=timeout, stdin=subprocess.DEVNULL)
     except (OSError, subprocess.TimeoutExpired):
         raise RuntimeError('LOCAL_STT_UNAVAILABLE') from None
-    if profile and result.returncode == 75:
+    if (profile or guarded) and result.returncode == 75:
         raise RuntimeError('LOCAL_STT_GUARD_REFUSED')
     if result.returncode and not partial_ok:
         raise RuntimeError('LOCAL_STT_FAILED')
@@ -63,8 +64,8 @@ def parse_segments(text):
 def transcribe(cli, model, wav, language='ko', style='verbatim'):
     """-> (words, warnings). The model loops on some noisy 35 s chunks and exits nonzero with 'output truncated'
     or 'word alignment ... failed' while still printing every other word: keep those words and report the gap."""
-    out = run([cli, '-q', '-m', model, '-l', language, '--timestamps', 'word', '--style', style, wav],
-              partial_ok=True, profile='stt')
+    out = run(['/usr/bin/python3', '-I', STT_CLIENT, '--cli', cli, '-m', model, '-l', language, '--style', style, wav],
+              partial_ok=True, guarded=True)
     words = parse_words(out)
     if not words and 'words: 0' not in out:
         raise RuntimeError('LOCAL_STT_FAILED')
